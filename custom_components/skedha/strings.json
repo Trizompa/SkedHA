@@ -1,0 +1,337 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "SkedHA",
+        "description": "Add the SkedHA scheduler. Schedules are created with the skedha.create_schedule action."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "SkedHA is already set up."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "slot": {
+        "name": "Slot"
+      }
+    },
+    "event": {
+      "slot_events": {
+        "name": "Slot events",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "slot_start": "Slot start",
+              "slot_end": "Slot end"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "active": {
+        "name": "Active schedule"
+      }
+    },
+    "switch": {
+      "schedule": {
+        "name": "Schedule"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid": {
+      "message": "{message}"
+    },
+    "not_loaded": {
+      "message": "SkedHA is not loaded."
+    }
+  },
+  "services": {
+    "create_schedule": {
+      "name": "Create schedule",
+      "description": "Creates an empty, enabled schedule.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Display name, e.g. Main."
+        },
+        "id": {
+          "name": "Id",
+          "description": "Fixed id used in entity ids. Derived from the name if left out."
+        },
+        "category": {
+          "name": "Category",
+          "description": "What the schedule is for, e.g. heating. Default: generic. Part of the entity ids, so it cannot be changed later."
+        },
+        "priority": {
+          "name": "Priority",
+          "description": "1 (highest) to 5 (lowest). Wins over other schedules of the same category. Default: 3."
+        },
+        "flags": {
+          "name": "Flags",
+          "description": "Flags the slots of this schedule can carry: a list of ids, or of objects with id and name."
+        }
+      }
+    },
+    "edit_schedule": {
+      "name": "Edit schedule",
+      "description": "Changes name, priority or flags. The id and the category never change.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New display name."
+        },
+        "priority": {
+          "name": "Priority",
+          "description": "1 (highest) to 5 (lowest). Wins over other schedules of the same category. Default: 3."
+        },
+        "flags": {
+          "name": "Flags",
+          "description": "Flags the slots of this schedule can carry: a list of ids, or of objects with id and name."
+        }
+      }
+    },
+    "delete_schedule": {
+      "name": "Delete schedule",
+      "description": "Deletes a schedule and its entities.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        }
+      }
+    },
+    "add_group": {
+      "name": "Add group",
+      "description": "Adds a group of days to a schedule.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Display name, e.g. Working Days."
+        },
+        "id": {
+          "name": "Id",
+          "description": "Derived from the name if left out."
+        },
+        "days": {
+          "name": "Days",
+          "description": "Days of the group: mon, tue, wed, thu, fri, sat, sun."
+        }
+      }
+    },
+    "edit_group": {
+      "name": "Edit group",
+      "description": "Renames a group or changes its days.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Id of the group, e.g. working_days."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New display name."
+        },
+        "days": {
+          "name": "Days",
+          "description": "Days of the group: mon, tue, wed, thu, fri, sat, sun."
+        }
+      }
+    },
+    "remove_group": {
+      "name": "Remove group",
+      "description": "Removes a group and its slots.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Id of the group, e.g. working_days."
+        }
+      }
+    },
+    "add_slot": {
+      "name": "Add slot",
+      "description": "Adds a slot to a group. Returns its slot_id.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Id of the group, e.g. working_days."
+        },
+        "start": {
+          "name": "Start",
+          "description": "HH:MM, 24:00 (end only), sunrise or sunset with an optional ±HH:MM offset, e.g. sunset-00:15."
+        },
+        "end": {
+          "name": "End",
+          "description": "HH:MM, 24:00 (end only), sunrise or sunset with an optional ±HH:MM offset, e.g. sunset-00:15."
+        },
+        "flags": {
+          "name": "Flags",
+          "description": "Flag ids active in the slot, e.g. [\"comfort\"]."
+        }
+      }
+    },
+    "edit_slot": {
+      "name": "Edit slot",
+      "description": "Changes a slot. A running slot keeps its original times until it ends.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "slot": {
+          "name": "Slot id",
+          "description": "Id of the slot. Or give group and slot_start."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Group of the slot, used with slot_start."
+        },
+        "slot_start": {
+          "name": "Slot start",
+          "description": "Current start time of the slot, used with group."
+        },
+        "start": {
+          "name": "New start",
+          "description": "HH:MM, 24:00 (end only), sunrise or sunset with an optional ±HH:MM offset, e.g. sunset-00:15."
+        },
+        "end": {
+          "name": "New end",
+          "description": "HH:MM, 24:00 (end only), sunrise or sunset with an optional ±HH:MM offset, e.g. sunset-00:15."
+        },
+        "flags": {
+          "name": "Flags",
+          "description": "Flag ids active in the slot, e.g. [\"comfort\"]."
+        }
+      }
+    },
+    "remove_slot": {
+      "name": "Remove slot",
+      "description": "Removes a slot. A running slot ends at once.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "slot": {
+          "name": "Slot id",
+          "description": "Id of the slot. Or give group and slot_start."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Group of the slot, used with slot_start."
+        },
+        "slot_start": {
+          "name": "Slot start",
+          "description": "Current start time of the slot, used with group."
+        }
+      }
+    },
+    "set_slots": {
+      "name": "Set slots",
+      "description": "Replaces all slots of a group in one go. Slots with an unchanged start keep their id.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Id of the group, e.g. working_days."
+        },
+        "slots": {
+          "name": "Slots",
+          "description": "List of slots, each with start, end and optional flags."
+        }
+      }
+    },
+    "export": {
+      "name": "Export",
+      "description": "Returns the schedules as data that import accepts.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of one schedule. All schedules if left out."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Export only this category. With schedule: the schedule's category, if the id is ambiguous."
+        }
+      }
+    },
+    "import": {
+      "name": "Import",
+      "description": "Imports schedules from data or from a .yaml or .csv file inside the configuration folder.",
+      "fields": {
+        "data": {
+          "name": "Data",
+          "description": "Schedules as returned by export."
+        },
+        "path": {
+          "name": "Path",
+          "description": "File inside the configuration folder, e.g. skedha/main.csv."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "replace: the imported schedules replace existing ones with the same id. merge: groups and slots are added."
+        }
+      }
+    }
+  }
+}

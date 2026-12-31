@@ -1,0 +1,473 @@
+"""Services: create, edit and remove schedules, groups and slots; import and export."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+import yaml
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+
+from .const import (
+    DEFAULT_CATEGORY,
+    DEFAULT_PRIORITY,
+    DOMAIN,
+    PRIORITY_HIGHEST,
+    PRIORITY_LOWEST,
+)
+from .engine import SkedHAEngine
+from .model import (
+    FlagDef,
+    Group,
+    Schedule,
+    ValidationError,
+    new_slot_id,
+    normalize,
+    parse_time,
+    schedule_from_dict,
+    schedule_key,
+    schedule_to_dict,
+    slugify,
+    validate_structure,
+)
+from .transfer import (
+    MODE_MERGE,
+    MODE_REPLACE,
+    carry_slot_ids,
+    merge_schedule,
+    schedules_from_csv,
+    schedules_from_data,
+)
+
+ATTR_SCHEDULE = "schedule"
+ATTR_CATEGORY = "category"
+ATTR_GROUP = "group"
+ATTR_SLOT = "slot"
+ATTR_SLOT_START = "slot_start"
+
+PRIORITY = vol.All(vol.Coerce(int), vol.Range(min=PRIORITY_HIGHEST, max=PRIORITY_LOWEST))
+FLAG_SCHEMA = vol.Any(cv.string, {vol.Required("id"): cv.string, vol.Optional("name"): cv.string})
+SLOT_SCHEMA = vol.Schema(
+    {
+        vol.Optional("id"): cv.string,
+        vol.Required("start"): cv.string,
+        vol.Required("end"): cv.string,
+        vol.Optional("flags", default=list): vol.All(cv.ensure_list, [cv.string]),
+    }
+)
+DAYS = vol.All(cv.ensure_list, [vol.All(cv.string, vol.Lower)])
+SLOT_REF = {
+    vol.Optional(ATTR_SLOT): cv.string,
+    vol.Optional(ATTR_GROUP): cv.string,
+    vol.Optional(ATTR_SLOT_START): cv.string,
+}
+
+SCHEMAS: dict[str, vol.Schema] = {
+    "create_schedule": vol.Schema(
+        {
+            vol.Required("name"): cv.string,
+            vol.Optional("id"): cv.string,
+            vol.Optional("category"): cv.string,
+            vol.Optional("priority"): PRIORITY,
+            vol.Optional("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
+        }
+    ),
+    "edit_schedule": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Optional("name"): cv.string,
+            vol.Optional("priority"): PRIORITY,
+            vol.Optional("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
+        }
+    ),
+    "delete_schedule": vol.Schema(
+        {vol.Required(ATTR_SCHEDULE): cv.string, vol.Optional(ATTR_CATEGORY): cv.string}
+    ),
+    "add_group": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Required("name"): cv.string,
+            vol.Optional("id"): cv.string,
+            vol.Optional("days", default=list): DAYS,
+        }
+    ),
+    "edit_group": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Required(ATTR_GROUP): cv.string,
+            vol.Optional("name"): cv.string,
+            vol.Optional("days"): DAYS,
+        }
+    ),
+    "remove_group": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Required(ATTR_GROUP): cv.string,
+        }
+    ),
+    "add_slot": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Required(ATTR_GROUP): cv.string,
+            vol.Required("start"): cv.string,
+            vol.Required("end"): cv.string,
+            vol.Optional("flags", default=list): vol.All(cv.ensure_list, [cv.string]),
+        }
+    ),
+    "edit_slot": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            **SLOT_REF,
+            vol.Optional("start"): cv.string,
+            vol.Optional("end"): cv.string,
+            vol.Optional("flags"): vol.All(cv.ensure_list, [cv.string]),
+        }
+    ),
+    "remove_slot": vol.Schema(
+        {vol.Required(ATTR_SCHEDULE): cv.string, vol.Optional(ATTR_CATEGORY): cv.string, **SLOT_REF}
+    ),
+    "set_slots": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Required(ATTR_GROUP): cv.string,
+            vol.Required("slots"): vol.All(cv.ensure_list, [SLOT_SCHEMA]),
+        }
+    ),
+    "export": vol.Schema(
+        {vol.Optional(ATTR_SCHEDULE): cv.string, vol.Optional(ATTR_CATEGORY): cv.string}
+    ),
+    "import": vol.Schema(
+        {
+            vol.Exclusive("data", "source"): vol.Any(dict, list),
+            vol.Exclusive("path", "source"): cv.string,
+            vol.Optional("mode", default=MODE_REPLACE): vol.In([MODE_REPLACE, MODE_MERGE]),
+        }
+    ),
+}
+
+
+def _engine(hass: HomeAssistant) -> SkedHAEngine:
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not entries:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
+    return entries[0].runtime_data
+
+
+def _error(err: ValidationError) -> ServiceValidationError:
+    return ServiceValidationError(
+        err.message,
+        translation_domain=DOMAIN,
+        translation_key="invalid",
+        translation_placeholders={"message": err.message},
+    )
+
+
+def _flags(raw: list[Any], old: Schedule | None = None) -> tuple[FlagDef, ...]:
+    names = {f.id: f.name for f in old.flags} if old else {}
+    out = []
+    for item in raw:
+        if isinstance(item, str):
+            out.append(FlagDef(item, names.get(item, item)))
+        else:
+            out.append(FlagDef(item["id"], item.get("name") or names.get(item["id"], item["id"])))
+    return tuple(out)
+
+
+def _checked(schedule: Schedule) -> Schedule:
+    validate_structure(schedule)
+    return normalize(schedule)
+
+
+def _group(schedule: Schedule, group_id: str) -> Group:
+    for group in schedule.groups:
+        if group.id == group_id:
+            return group
+    raise ValidationError(
+        "unknown_group", f"Schedule {schedule.id!r} has no group {group_id!r}", group=group_id
+    )
+
+
+def _with_group(schedule: Schedule, new_group: Group) -> Schedule:
+    return replace(
+        schedule, groups=tuple(new_group if g.id == new_group.id else g for g in schedule.groups)
+    )
+
+
+def _find_slot(schedule: Schedule, data: dict[str, Any]) -> tuple[Group, Any]:
+    if slot_id := data.get(ATTR_SLOT):
+        found = schedule.find_slot(slot_id)
+        if found is None:
+            raise ValidationError(
+                "unknown_slot", f"Schedule {schedule.id!r} has no slot {slot_id!r}"
+            )
+        return found
+    if ATTR_GROUP in data and ATTR_SLOT_START in data:
+        group = _group(schedule, data[ATTR_GROUP])
+        wanted = str(parse_time(data[ATTR_SLOT_START], is_end=False))
+        for slot in group.slots:
+            if str(slot.start) == wanted:
+                return group, slot
+        raise ValidationError(
+            "unknown_slot", f"Group {group.id!r} has no slot starting at {wanted}"
+        )
+    raise ValidationError(
+        "invalid_structure", "Give either slot (the slot id) or group and slot_start"
+    )
+
+
+def _target(engine: SkedHAEngine, data: dict[str, Any]) -> Schedule:
+    return engine.schedule(data[ATTR_SCHEDULE], data.get(ATTR_CATEGORY))
+
+
+# --------------------------------------------------------------------------- handlers
+
+
+async def _create_schedule(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    sid = data.get("id") or slugify(data["name"])
+    schedule = schedule_from_dict(
+        {
+            "id": sid,
+            "name": data["name"],
+            "category": data.get(ATTR_CATEGORY),
+            "priority": data.get("priority", DEFAULT_PRIORITY),
+            "flags": data.get("flags", []),
+        }
+    )
+    if schedule.key in engine.schedules:
+        raise ValidationError(
+            "schedule_exists",
+            f"Schedule {sid!r} already exists in category {schedule.category!r}",
+        )
+    await engine.async_apply({schedule.key: schedule})
+    return {"schedule": sid, "category": schedule.category}
+
+
+async def _edit_schedule(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    old = _target(engine, data)
+    new = old
+    if "name" in data:
+        new = replace(new, name=data["name"].strip())
+    if "priority" in data:
+        new = replace(new, priority=data["priority"])
+    if "flags" in data:
+        flags = _flags(data["flags"], old)
+        keep = {f.id for f in flags}
+        groups = tuple(
+            replace(
+                g,
+                slots=tuple(
+                    replace(s, flags=tuple(f for f in s.flags if f in keep)) for s in g.slots
+                ),
+            )
+            for g in new.groups
+        )
+        new = replace(new, flags=flags, groups=groups)
+    if not new.name:
+        raise ValidationError("invalid_name", "Schedule name must be non-empty text")
+    await engine.async_apply(
+        {old.key: _checked(new)}, renamed=[old.key] if new.name != old.name else []
+    )
+    return None
+
+
+async def _delete_schedule(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    schedule = _target(engine, data)
+    await engine.async_apply({schedule.key: None})
+    return None
+
+
+async def _add_group(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    schedule = _target(engine, data)
+    gid = data.get("id") or slugify(data["name"])
+    new = replace(
+        schedule,
+        groups=(*schedule.groups, Group(gid, data["name"].strip(), tuple(data["days"]), ())),
+    )
+    await engine.async_apply({schedule.key: _checked(new)})
+    return {"group": gid}
+
+
+async def _edit_group(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    schedule = _target(engine, data)
+    group = _group(schedule, data[ATTR_GROUP])
+    if "name" in data:
+        group = replace(group, name=data["name"].strip())
+    if "days" in data:
+        group = replace(group, days=tuple(data["days"]))
+    await engine.async_apply({schedule.key: _checked(_with_group(schedule, group))})
+    return None
+
+
+async def _remove_group(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    schedule = _target(engine, data)
+    group = _group(schedule, data[ATTR_GROUP])
+    new = replace(schedule, groups=tuple(g for g in schedule.groups if g.id != group.id))
+    await engine.async_apply({schedule.key: new})
+    return None
+
+
+async def _add_slot(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    from .model import Slot
+
+    schedule = _target(engine, data)
+    group = _group(schedule, data[ATTR_GROUP])
+    slot = Slot(
+        new_slot_id(s.id for _, s in schedule.iter_slots()),
+        parse_time(data["start"], is_end=False),
+        parse_time(data["end"], is_end=True),
+        tuple(data["flags"]),
+    )
+    new = _with_group(schedule, replace(group, slots=(*group.slots, slot)))
+    await engine.async_apply({schedule.key: _checked(new)})
+    return {"slot_id": slot.id}
+
+
+async def _edit_slot(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    schedule = _target(engine, data)
+    group, slot = _find_slot(schedule, data)
+    if "start" in data:
+        slot = replace(slot, start=parse_time(data["start"], is_end=False))
+    if "end" in data:
+        slot = replace(slot, end=parse_time(data["end"], is_end=True))
+    if "flags" in data:
+        slot = replace(slot, flags=tuple(data["flags"]))
+    group = replace(group, slots=tuple(slot if s.id == slot.id else s for s in group.slots))
+    await engine.async_apply({schedule.key: _checked(_with_group(schedule, group))})
+    return None
+
+
+async def _remove_slot(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    schedule = _target(engine, data)
+    group, slot = _find_slot(schedule, data)
+    group = replace(group, slots=tuple(s for s in group.slots if s.id != slot.id))
+    await engine.async_apply({schedule.key: _with_group(schedule, group)})
+    return None
+
+
+async def _set_slots(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    schedule = _target(engine, data)
+    group = _group(schedule, data[ATTR_GROUP])
+    # A slot sent again with the same start keeps its id, so a running slot is not "removed".
+    sent = {"groups": [{"id": group.id, "slots": [dict(s) for s in data["slots"]]}]}
+    carry_slot_ids(replace(schedule, groups=(group,)), sent)
+    as_dict = schedule_to_dict(schedule)
+    for item in as_dict["groups"]:
+        if item["id"] == group.id:
+            item["slots"] = sent["groups"][0]["slots"]
+    new = schedule_from_dict(as_dict)
+    await engine.async_apply({schedule.key: new})
+    return {"slot_ids": [s.id for s in _group(new, group.id).slots]}
+
+
+async def _export(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    if ATTR_SCHEDULE in data:
+        chosen = [_target(engine, data)]
+    else:
+        chosen = [
+            s
+            for s in engine.schedules.values()
+            if ATTR_CATEGORY not in data or s.category == data[ATTR_CATEGORY]
+        ]
+    return {"schedules": [schedule_to_dict(s, include_ids=False) for s in chosen]}
+
+
+def _read_import_file(config_dir: str, path: str) -> list[dict[str, Any]]:
+    base = Path(config_dir).resolve()
+    target = (base / path).resolve() if not os.path.isabs(path) else Path(path).resolve()
+    if base != target and base not in target.parents:
+        raise ValidationError("invalid_path", f"Import files must be inside {base}")
+    if not target.is_file():
+        raise ValidationError("invalid_path", f"File not found: {target}")
+    text = target.read_text(encoding="utf-8")
+    if target.suffix.lower() == ".csv":
+        return schedules_from_csv(text)
+    if target.suffix.lower() in (".yaml", ".yml"):
+        try:
+            return schedules_from_data(yaml.safe_load(text))
+        except yaml.YAMLError as err:
+            raise ValidationError("invalid_yaml", f"YAML error in {target.name}: {err}") from err
+    raise ValidationError("invalid_path", "Import files must end in .yaml, .yml or .csv")
+
+
+async def _import(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    if "path" in data:
+        items = await engine.hass.async_add_executor_job(
+            _read_import_file, engine.hass.config.config_dir, data["path"]
+        )
+    elif "data" in data:
+        items = schedules_from_data(data["data"])
+    else:
+        raise ValidationError("invalid_structure", "Give data or path")
+    changed: dict[str, Schedule | None] = {}
+    renamed = []
+    for item in items:
+        # Without a category, an existing schedule with that id is meant (if there is only one).
+        category = item.get(ATTR_CATEGORY)
+        if not category:
+            existing = engine.find(item["id"])
+            category = existing.category if existing else DEFAULT_CATEGORY
+            item = {**item, ATTR_CATEGORY: category}
+        key = schedule_key(category, item["id"])
+        old = engine.schedules.get(key)
+        changed[key] = merge_schedule(old, item, data["mode"])
+        if old and changed[key].name != old.name:
+            renamed.append(key)
+    await engine.async_apply(changed, renamed=renamed)
+    return {"schedules": [{"category": s.category, "schedule": s.id} for s in changed.values()]}
+
+
+Handler = Callable[[SkedHAEngine, dict[str, Any]], Awaitable[ServiceResponse]]
+
+HANDLERS: dict[str, tuple[Handler, SupportsResponse]] = {
+    "create_schedule": (_create_schedule, SupportsResponse.OPTIONAL),
+    "edit_schedule": (_edit_schedule, SupportsResponse.NONE),
+    "delete_schedule": (_delete_schedule, SupportsResponse.NONE),
+    "add_group": (_add_group, SupportsResponse.OPTIONAL),
+    "edit_group": (_edit_group, SupportsResponse.NONE),
+    "remove_group": (_remove_group, SupportsResponse.NONE),
+    "add_slot": (_add_slot, SupportsResponse.OPTIONAL),
+    "edit_slot": (_edit_slot, SupportsResponse.NONE),
+    "remove_slot": (_remove_slot, SupportsResponse.NONE),
+    "set_slots": (_set_slots, SupportsResponse.OPTIONAL),
+    "export": (_export, SupportsResponse.ONLY),
+    "import": (_import, SupportsResponse.OPTIONAL),
+}
+
+
+@callback
+def async_setup_services(hass: HomeAssistant) -> None:
+    for name, (handler, supports) in HANDLERS.items():
+
+        async def run(call: ServiceCall, handler: Handler = handler) -> ServiceResponse:
+            engine = _engine(hass)
+            try:
+                if handler is _export:
+                    return await handler(engine, dict(call.data))
+                async with engine.lock:
+                    result = await handler(engine, dict(call.data))
+            except ValidationError as err:
+                raise _error(err) from err
+            return result if call.return_response else None
+
+        hass.services.async_register(
+            DOMAIN, name, run, schema=SCHEMAS[name], supports_response=supports
+        )

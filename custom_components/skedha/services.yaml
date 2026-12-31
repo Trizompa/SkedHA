@@ -1,0 +1,252 @@
+create_schedule:
+  fields:
+    name:
+      required: true
+      example: Main
+      selector:
+        text:
+    id:
+      example: main
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    priority:
+      example: 2
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: slider
+    flags:
+      example: '[{"id": "comfort", "name": "Comfort"}]'
+      selector:
+        object:
+
+edit_schedule:
+  fields:
+    schedule:
+      required: true
+      example: main
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    priority:
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: slider
+    flags:
+      selector:
+        object:
+
+delete_schedule:
+  fields:
+    schedule:
+      required: true
+      example: main
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+
+add_group:
+  fields:
+    schedule:
+      required: true
+      example: main
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    name:
+      required: true
+      example: Working Days
+      selector:
+        text:
+    id:
+      example: working_days
+      selector:
+        text:
+    days:
+      example: '["mon", "tue", "wed", "thu", "fri"]'
+      selector:
+        select:
+          multiple: true
+          options: [mon, tue, wed, thu, fri, sat, sun]
+
+edit_group:
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    group:
+      required: true
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    days:
+      selector:
+        select:
+          multiple: true
+          options: [mon, tue, wed, thu, fri, sat, sun]
+
+remove_group:
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    group:
+      required: true
+      selector:
+        text:
+
+add_slot:
+  fields:
+    schedule:
+      required: true
+      example: main
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    group:
+      required: true
+      example: working_days
+      selector:
+        text:
+    start:
+      required: true
+      example: "06:30"
+      selector:
+        text:
+    end:
+      required: true
+      example: "07:00"
+      selector:
+        text:
+    flags:
+      example: '["comfort"]'
+      selector:
+        object:
+
+edit_slot:
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    slot:
+      selector:
+        text:
+    group:
+      selector:
+        text:
+    slot_start:
+      selector:
+        text:
+    start:
+      selector:
+        text:
+    end:
+      selector:
+        text:
+    flags:
+      selector:
+        object:
+
+remove_slot:
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    slot:
+      selector:
+        text:
+    group:
+      selector:
+        text:
+    slot_start:
+      selector:
+        text:
+
+set_slots:
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    group:
+      required: true
+      selector:
+        text:
+    slots:
+      required: true
+      example: '[{"start": "06:30", "end": "07:00", "flags": ["comfort"]}]'
+      selector:
+        object:
+
+export:
+  fields:
+    schedule:
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+
+import:
+  fields:
+    data:
+      selector:
+        object:
+    path:
+      example: skedha/main.csv
+      selector:
+        text:
+    mode:
+      default: replace
+      selector:
+        select:
+          options: [replace, merge]

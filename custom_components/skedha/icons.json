@@ -1,0 +1,52 @@
+{
+  "entity": {
+    "switch": {
+      "schedule": {
+        "default": "mdi:calendar-clock",
+        "state": {
+          "off": "mdi:calendar-remove"
+        }
+      }
+    },
+    "binary_sensor": {
+      "slot": {
+        "default": "mdi:clock-outline",
+        "state": {
+          "on": "mdi:clock-check"
+        }
+      }
+    },
+    "event": {
+      "slot_events": {
+        "default": "mdi:clock-start",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "slot_start": "mdi:clock-start",
+              "slot_end": "mdi:clock-end"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "active": {
+        "default": "mdi:calendar-star"
+      }
+    }
+  },
+  "services": {
+    "create_schedule": { "service": "mdi:calendar-plus" },
+    "edit_schedule": { "service": "mdi:calendar-edit" },
+    "delete_schedule": { "service": "mdi:calendar-remove" },
+    "add_group": { "service": "mdi:calendar-multiple" },
+    "edit_group": { "service": "mdi:calendar-week" },
+    "remove_group": { "service": "mdi:calendar-minus" },
+    "add_slot": { "service": "mdi:clock-plus-outline" },
+    "edit_slot": { "service": "mdi:clock-edit-outline" },
+    "remove_slot": { "service": "mdi:clock-minus-outline" },
+    "set_slots": { "service": "mdi:clock-time-four-outline" },
+    "export": { "service": "mdi:export" },
+    "import": { "service": "mdi:import" }
+  }
+}

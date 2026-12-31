@@ -1,0 +1,3 @@
+# Official Home Assistant test package (Home Assistant 2026.11 and later).
+pytest-homeassistant==2026.12.4
+homeassistant==2026.12.4

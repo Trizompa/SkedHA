@@ -1,0 +1,2 @@
+# Oldest supported Home Assistant (see hacs.json): community test package.
+pytest-homeassistant-custom-component==0.13.375

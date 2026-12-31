@@ -1,0 +1,38 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff check --select E,F,W,I,B,UP .
+      - run: uvx ruff format --check .
+
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: current Home Assistant
+            requirements: requirements_test.txt
+          - name: oldest supported Home Assistant
+            requirements: requirements_test_min.txt
+    name: pytest (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install
+        run: |
+          uv venv --python 3.14
+          uv pip install -r ${{ matrix.requirements }}
+          # Pin every dependency to the versions Home Assistant itself uses.
+          uv pip install -r ${{ matrix.requirements }} \
+            -c .venv/lib/python3.14/site-packages/homeassistant/package_constraints.txt
+      - name: Test
+        run: .venv/bin/python -m pytest -q
