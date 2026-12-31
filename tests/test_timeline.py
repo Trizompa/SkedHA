@@ -290,12 +290,21 @@ def test_same_priority_with_overlap_rejected_even_if_disabled():
     assert err.value.code == "priority_conflict"
 
 
+def test_two_without_priority_overlap_rejected():
+    a = prio("main", ("06:00", "08:00"), priority=None)
+    b = prio("backup", ("07:00", "07:30"), priority=None)
+    with pytest.raises(ValidationError, match="no priority") as err:
+        validate_priorities([a, b], TODAY, LONDON_CTX)
+    assert err.value.code == "priority_conflict"
+
+
 @pytest.mark.parametrize(
     "b",
     [
         prio("backup", ("07:00", "07:30"), priority=1),  # different priority
         prio("lights", ("07:00", "07:30"), category="lighting"),  # different category
         prio("away", ("08:00", "09:00")),  # same priority, adjacent only
+        prio("fallback", ("07:00", "07:30"), priority=None),  # priority vs none
         prio("weekend", ("07:00", "07:30"), days=["sat"]),
     ],
 )

@@ -18,7 +18,7 @@ events and do the actual work.
   and every slot says which ones are on.
 - **Empty schedules** are allowed.
 - **Categories and priorities**: overlapping schedules of the same category are resolved by
-  priority (1 is the highest, 5 the lowest), with one sensor per category saying which schedule wins. Categories are independent.
+  priority (1 is the highest, 5 the lowest; a schedule without priority comes last), with one sensor per category saying which schedule wins. Categories are independent.
 - **Exact start and end signals**: every slot produces one start and one end, even when slots
   touch each other, cross midnight or are overridden.
 - **Safe editing**: changing a running slot does not cut it short; it ends at its original time.
@@ -42,7 +42,7 @@ id: main                # fixed, unique within the category, used in entity ids
 name: Main              # display name, can change
 enabled: true
 category: heating       # default: generic; fixed, used in entity ids
-priority: 2             # 1 (highest) to 5 (lowest), default 3; wins within the category
+priority: 2             # 1 (highest) to 5 (lowest); leave out for none (always last)
 flags:
   - {id: boost, name: Boost}
 groups:
@@ -112,7 +112,8 @@ winning schedule, or `none`. Attributes: `schedule`, `flags`, `slot_start`, `slo
 - **Restart of Home Assistant**: the state is restored without events.
 - **Nested priorities**: when a higher-priority slot ends inside a lower-priority one, the lower
   one resumes until its own end (`resumed: true` in `skedha_active_changed`).
-- Schedules of the same category whose slots overlap must have different priorities.
+- Schedules of the same category whose slots overlap must have different priorities (two
+  schedules without priority count as the same). To clear a priority, set it to `none`.
 
 ## Events
 

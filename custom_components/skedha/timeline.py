@@ -280,8 +280,12 @@ def validate_priorities(
                 raise ValidationError(
                     "priority_conflict",
                     f"Schedules {a.id!r} and {b.id!r} (category {a.category!r}) have "
-                    f"overlapping slots and the same priority {a.priority}: give them "
+                    f"overlapping slots and {_same_priority(a.priority)}: give them "
                     f"different priorities",
                     first=a.id,
                     second=b.id,
                 )
+
+
+def _same_priority(priority: int | None) -> str:
+    return "no priority" if priority is None else f"the same priority {priority}"

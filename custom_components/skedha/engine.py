@@ -42,6 +42,7 @@ from .const import (
 from .model import (
     Schedule,
     ValidationError,
+    priority_rank,
     schedule_from_dict,
     schedule_key,
     schedule_to_dict,
@@ -427,7 +428,13 @@ class SkedHAEngine:
 
         for category, members in by_category.items():
             running = [s for s in members if s.enabled and self.runtime[s.key].active is not None]
-            running.sort(key=lambda s: (s.priority, self.runtime[s.key].active.start, s.id))  # type: ignore[union-attr]
+            running.sort(
+                key=lambda s: (
+                    priority_rank(s.priority),
+                    self.runtime[s.key].active.start,  # type: ignore[union-attr]
+                    s.id,
+                )
+            )
             winner = running[0] if running else None
             for schedule in members:
                 rt = self.runtime[schedule.key]

@@ -313,7 +313,7 @@ async def test_same_priority_overlap_rejected(hass, setup, freezer):
     await make_main(hass, ("06:00", "08:00"))
     await call(hass, "create_schedule", name="Other", category="heating")
     await call(hass, "add_group", schedule="other", name="G", days=["mon"])
-    with pytest.raises(ServiceValidationError, match="priorit"):
+    with pytest.raises(ServiceValidationError, match="no priority"):
         await call(hass, "add_slot", schedule="other", group="g", start="07:00", end="07:30")
     # A different category is independent.
     await call(hass, "create_schedule", name="Other", category="lighting")
@@ -339,6 +339,23 @@ async def test_priority_range(hass, setup, freezer):
             await call(hass, "edit_schedule", schedule="main", priority=bad)
     await call(hass, "edit_schedule", schedule="main", priority=1)
     assert hass.states.get("switch.skedha_heating_main").attributes["priority"] == 1
+    await call(hass, "edit_schedule", schedule="main", priority="3")  # as the UI sends it
+    assert hass.states.get("switch.skedha_heating_main").attributes["priority"] == 3
+    await call(hass, "edit_schedule", schedule="main", priority="none")
+    assert "priority" not in hass.states.get("switch.skedha_heating_main").attributes
+
+
+async def test_no_priority_comes_last(hass, setup, freezer):
+    freezer.move_to(t(4, 5))
+    await setup()
+    await call(hass, "create_schedule", name="Fallback", category="heating")
+    await call(hass, "add_group", schedule="fallback", name="All", days=["mon"])
+    await call(hass, "add_slot", schedule="fallback", group="all", start="06:00", end="08:00")
+    await make_main(hass, ("06:30", "07:00"), priority=5)
+    await goto(hass, freezer, t(4, 6, 30))
+    sensor = hass.states.get("sensor.skedha_heating_active")
+    assert sensor.state == "main"
+    assert sensor.attributes["candidates"] == ["main", "fallback"]
 
 
 async def test_same_id_in_two_categories(hass, setup, freezer):
@@ -354,7 +371,7 @@ async def test_same_id_in_two_categories(hass, setup, freezer):
         await call(hass, "edit_schedule", schedule="main", priority=5)
     await call(hass, "edit_schedule", schedule="main", category="irrigation", priority=5)
     assert hass.states.get("switch.skedha_irrigation_main").attributes["priority"] == 5
-    assert hass.states.get("switch.skedha_heating_main").attributes["priority"] == 3
+    assert "priority" not in hass.states.get("switch.skedha_heating_main").attributes
     # The category is fixed: naming another one only looks the schedule up there.
     with pytest.raises(ServiceValidationError, match="in category 'lighting'"):
         await call(hass, "edit_schedule", schedule="main", category="lighting", name="X")

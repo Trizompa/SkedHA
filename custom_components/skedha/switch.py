@@ -51,9 +51,10 @@ class ScheduleSwitch(SkedHAScheduleEntity, SwitchEntity):
         if schedule is None:
             return {}
         rt = self.engine.runtime.get(self.key)
-        return {
-            "category": schedule.category,
-            "priority": schedule.priority,
+        attrs: dict[str, Any] = {"category": schedule.category}
+        if schedule.priority is not None:  # no priority: no attribute
+            attrs["priority"] = schedule.priority
+        return attrs | {
             "groups": [
                 {"id": g.id, "name": g.name, "days": list(g.days), "slots": len(g.slots)}
                 for g in schedule.groups

@@ -67,7 +67,7 @@
         },
         "priority": {
           "name": "Priority",
-          "description": "1 (highest) to 5 (lowest). Wins over other schedules of the same category. Default: 3."
+          "description": "1 (highest) to 5 (lowest): wins over other schedules of the same category. None: comes after every schedule with a priority. Default: none."
         },
         "flags": {
           "name": "Flags",
@@ -93,7 +93,7 @@
         },
         "priority": {
           "name": "Priority",
-          "description": "1 (highest) to 5 (lowest). Wins over other schedules of the same category. Default: 3."
+          "description": "1 (highest) to 5 (lowest): wins over other schedules of the same category. None: comes after every schedule with a priority. Default: none."
         },
         "flags": {
           "name": "Flags",
@@ -331,6 +331,18 @@
           "name": "Mode",
           "description": "replace: the imported schedules replace existing ones with the same id. merge: groups and slots are added."
         }
+      }
+    }
+  },
+  "selector": {
+    "priority": {
+      "options": {
+        "1": "1 (highest)",
+        "2": "2",
+        "3": "3",
+        "4": "4",
+        "5": "5 (lowest)",
+        "none": "None (always last)"
       }
     }
   }

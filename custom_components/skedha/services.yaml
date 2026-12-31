@@ -14,12 +14,17 @@ create_schedule:
       selector:
         text:
     priority:
-      example: 2
+      example: "2"
       selector:
-        number:
-          min: 1
-          max: 5
-          mode: slider
+        select:
+          translation_key: priority
+          options:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+            - "5"
+            - "none"
     flags:
       example: '[{"id": "comfort", "name": "Comfort"}]'
       selector:
@@ -41,10 +46,15 @@ edit_schedule:
         text:
     priority:
       selector:
-        number:
-          min: 1
-          max: 5
-          mode: slider
+        select:
+          translation_key: priority
+          options:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+            - "5"
+            - "none"
     flags:
       selector:
         object:

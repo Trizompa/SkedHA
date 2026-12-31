@@ -119,7 +119,8 @@ def test_defaults_and_ids():
     assert sched.id == "main"
     assert sched.enabled is True
     assert sched.category == "generic"
-    assert sched.priority == 3
+    assert sched.priority is None
+    assert "priority" not in schedule_to_dict(sched)  # no priority: no key, not null
     assert [g.id for g in sched.groups] == ["working_days", "weekend"]
     ids = [s.id for _, s in sched.iter_slots()]
     assert len(ids) == len(set(ids)) == 2

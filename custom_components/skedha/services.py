@@ -22,10 +22,10 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import (
     DEFAULT_CATEGORY,
-    DEFAULT_PRIORITY,
     DOMAIN,
     PRIORITY_HIGHEST,
     PRIORITY_LOWEST,
+    PRIORITY_NONE,
 )
 from .engine import SkedHAEngine
 from .model import (
@@ -57,7 +57,10 @@ ATTR_GROUP = "group"
 ATTR_SLOT = "slot"
 ATTR_SLOT_START = "slot_start"
 
-PRIORITY = vol.All(vol.Coerce(int), vol.Range(min=PRIORITY_HIGHEST, max=PRIORITY_LOWEST))
+PRIORITY = vol.Any(
+    vol.All(vol.Any(None, "", vol.All(cv.string, vol.Lower, PRIORITY_NONE)), lambda _: None),
+    vol.All(vol.Coerce(int), vol.Range(min=PRIORITY_HIGHEST, max=PRIORITY_LOWEST)),
+)
 FLAG_SCHEMA = vol.Any(cv.string, {vol.Required("id"): cv.string, vol.Optional("name"): cv.string})
 SLOT_SCHEMA = vol.Schema(
     {
@@ -248,7 +251,7 @@ async def _create_schedule(engine: SkedHAEngine, data: dict[str, Any]) -> Servic
             "id": sid,
             "name": data["name"],
             "category": data.get(ATTR_CATEGORY),
-            "priority": data.get("priority", DEFAULT_PRIORITY),
+            "priority": data.get("priority"),
             "flags": data.get("flags", []),
         }
     )

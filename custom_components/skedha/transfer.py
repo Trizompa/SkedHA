@@ -156,8 +156,10 @@ def merge_schedule(old: Schedule | None, incoming: dict[str, Any], mode: str) ->
     if old is None or mode == MODE_REPLACE:
         data = dict(incoming)
         if old is not None:
+            kept = schedule_to_dict(old)
             for key in ("name", "enabled", "category", "priority"):
-                data.setdefault(key, schedule_to_dict(old)[key])
+                if key in kept:
+                    data.setdefault(key, kept[key])
             # Flags given as bare ids keep the display name they already had.
             names = {f.id: f.name for f in old.flags}
             data["flags"] = [

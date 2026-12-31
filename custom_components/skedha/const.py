@@ -5,15 +5,16 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "skedha"
-VERSION: Final = "0.0.2"  # keep equal to manifest.json (checked by a test)
+VERSION: Final = "0.0.3"  # keep equal to manifest.json (checked by a test)
 
 WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 DEFAULT_CATEGORY: Final = "generic"
-# Priority 1 is the highest; 5 the lowest.
+# Priority 1 is the highest; 5 the lowest. A schedule may also have no priority (None):
+# it then comes after every schedule that has one.
 PRIORITY_HIGHEST: Final = 1
 PRIORITY_LOWEST: Final = 5
-DEFAULT_PRIORITY: Final = 3
+PRIORITY_NONE: Final = "none"  # how services and the UI say "no priority"
 
 MINUTES_PER_DAY: Final = 1440
 MINUTES_PER_WEEK: Final = 7 * MINUTES_PER_DAY

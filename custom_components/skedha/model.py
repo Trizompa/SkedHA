@@ -14,7 +14,6 @@ from typing import Any, Literal
 
 from .const import (
     DEFAULT_CATEGORY,
-    DEFAULT_PRIORITY,
     MAX_SUN_OFFSET_MINUTES,
     MINUTES_PER_DAY,
     NOMINAL_SUN_MINUTES,
@@ -164,7 +163,7 @@ class Schedule:
     name: str
     enabled: bool = True
     category: str = DEFAULT_CATEGORY
-    priority: int = DEFAULT_PRIORITY
+    priority: int | None = None
     flags: tuple[FlagDef, ...] = ()
     groups: tuple[Group, ...] = field(default_factory=tuple)
 
@@ -276,8 +275,8 @@ def schedule_from_dict(data: Any) -> Schedule:
     name = _text(data.get("name", data.get("id")), "Schedule name")
     schedule_id = data.get("id") or slugify(name)
 
-    priority = data.get("priority", DEFAULT_PRIORITY)
-    if (
+    priority = data.get("priority")
+    if priority is not None and (
         isinstance(priority, bool)
         or not isinstance(priority, int)
         or not PRIORITY_HIGHEST <= priority <= PRIORITY_LOWEST
@@ -285,7 +284,7 @@ def schedule_from_dict(data: Any) -> Schedule:
         raise ValidationError(
             "invalid_priority",
             f"Priority must be a whole number from {PRIORITY_HIGHEST} (highest) "
-            f"to {PRIORITY_LOWEST} (lowest), got {priority!r}",
+            f"to {PRIORITY_LOWEST} (lowest), or left out for none, got {priority!r}",
         )
     enabled = data.get("enabled", True)
     if not isinstance(enabled, bool):
@@ -371,15 +370,22 @@ def schedule_to_dict(schedule: Schedule, *, include_ids: bool = True) -> dict[st
         groups.append(
             {"id": group.id, "name": group.name, "days": list(group.days), "slots": slots}
         )
-    return {
+    data: dict[str, Any] = {
         "id": schedule.id,
         "name": schedule.name,
         "enabled": schedule.enabled,
         "category": schedule.category,
-        "priority": schedule.priority,
-        "flags": [{"id": f.id, "name": f.name} for f in schedule.flags],
-        "groups": groups,
     }
+    if schedule.priority is not None:  # no priority: the key is simply left out
+        data["priority"] = schedule.priority
+    data["flags"] = [{"id": f.id, "name": f.name} for f in schedule.flags]
+    data["groups"] = groups
+    return data
+
+
+def priority_rank(priority: int | None) -> int:
+    """Sort key: 1 first, no priority after 5."""
+    return PRIORITY_LOWEST + 1 if priority is None else priority
 
 
 # --------------------------------------------------------------------------- validation
