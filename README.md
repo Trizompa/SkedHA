@@ -86,10 +86,19 @@ For each schedule:
 |---|---|---|
 | Switch | `switch.skedha_heating_main` | the schedule is enabled |
 | Binary sensor | `binary_sensor.skedha_heating_main_slot` | on while enabled and inside a slot |
-| Event | `event.skedha_heating_main` | last `slot_start` / `slot_end` |
+| Event (disabled by default) | `event.skedha_heating_main` | last `slot_start` / `slot_end` |
 
 Binary sensor attributes: `flags` (for example `{boost: true}`), `slot_start`, `slot_end`, `group`,
 `slot_id`, `next_start`, `next_end`, `next_flags`, `last_start`, `last_end`, `overridden`, `category`.
+
+**When to enable the event entity.** The binary sensor is enough when slots never touch. When
+one slot ends exactly where the next one starts (10:00–10:20 and 10:20–10:40), the binary sensor
+stays `on` and no state change marks the second start. The bus events (see [Events](#events))
+always mark it, and they are the best choice in Node-RED or in YAML automations. The event entity
+gives the same exact start and end, with the flags, as a normal entity: use it when you build
+automations in the UI editor (trigger **Entity → Event received** on `event.skedha_<category>_<id>`,
+event type `slot_start` or `slot_end`). To enable it, open the category device, select the event
+entity and turn on **Enabled** in its settings.
 
 For each category in use: `sensor.skedha_<category>_active`. Its state is the id of the
 winning schedule, or `none`. Attributes: `schedule`, `flags`, `slot_start`, `slot_end`, `group`,

@@ -32,6 +32,8 @@ async def async_setup_entry(
 
 class SlotEvent(SkedHAScheduleEntity, EventEntity):
     _attr_translation_key = "slot_events"  # icons
+    # Off by default: the binary sensor and the bus events cover most uses (see README).
+    _attr_entity_registry_enabled_default = False
 
     @property
     def name(self) -> str:
@@ -40,6 +42,7 @@ class SlotEvent(SkedHAScheduleEntity, EventEntity):
     def __init__(self, engine: SkedHAEngine, key: str) -> None:
         super().__init__(engine, key, "event", "event")  # event.skedha_<category>_<id>
         self._attr_event_types = [EVENT_TYPE_START, EVENT_TYPE_END]
+        self._shown_name: str | None = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -51,7 +54,14 @@ class SlotEvent(SkedHAScheduleEntity, EventEntity):
 
     @callback
     def _handle_update(self) -> None:
-        """Event entities only change when an event happens."""
+        """Write only a rename: the state itself changes only when an event happens."""
+        if self.schedule is not None and self.name != self._shown_name:
+            self.async_write_ha_state()
+
+    @callback
+    def async_write_ha_state(self) -> None:
+        self._shown_name = self.name
+        super().async_write_ha_state()
 
     @callback
     def _handle_slot_event(self, kind: str, data: dict[str, Any]) -> None:

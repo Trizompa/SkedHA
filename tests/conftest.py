@@ -25,6 +25,14 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 
 
 @pytest.fixture
+def event_entities_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Create the event entities enabled (they are disabled by default)."""
+    from custom_components.skedha.event import SlotEvent
+
+    monkeypatch.setattr(SlotEvent, "_attr_entity_registry_enabled_default", True)
+
+
+@pytest.fixture
 async def london(hass: HomeAssistant) -> HomeAssistant:
     await hass.config.async_set_time_zone("Europe/London")
     hass.config.latitude = 51.5

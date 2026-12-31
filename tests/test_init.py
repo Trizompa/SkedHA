@@ -59,6 +59,32 @@ def kinds(events):
 # --------------------------------------------------------------------------- basics
 
 
+async def test_event_entity_disabled_by_default(hass, setup, freezer):
+    freezer.move_to(t(4, 5))
+    await setup()
+    await make_main(hass)
+    entry = er.async_get(hass).async_get("event.skedha_heating_main")
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get("event.skedha_heating_main") is None
+
+
+@pytest.mark.usefixtures("event_entities_enabled")
+async def test_event_entity_follows_rename(hass, setup, freezer):
+    freezer.move_to(t(4, 5))
+    await setup()
+    await make_main(hass, ("06:30", "07:00"))
+    await goto(hass, freezer, t(4, 6, 30))
+    before = hass.states.get("event.skedha_heating_main")
+
+    await call(hass, "edit_schedule", schedule="main", name="1 - Main")
+    await hass.async_block_till_done()
+    after = hass.states.get("event.skedha_heating_main")
+    assert after.attributes["friendly_name"] == "Heating 1 - Main slot events"
+    assert after.state == before.state  # no new event
+    assert after.attributes["event_type"] == "slot_start"
+
+
+@pytest.mark.usefixtures("event_entities_enabled")
 async def test_entities_and_ids(hass, setup, freezer):
     freezer.move_to(t(4, 5))  # Monday 05:00
     await setup()
@@ -89,6 +115,7 @@ async def test_entities_and_ids(hass, setup, freezer):
     }
 
 
+@pytest.mark.usefixtures("event_entities_enabled")
 async def test_slot_start_and_end(hass, setup, freezer, events):
     freezer.move_to(t(4, 5))
     await setup()
@@ -356,7 +383,10 @@ def category_devices(hass, entry_id):
     """{device name: sorted entity ids} for the entry."""
     dev_reg, ent_reg = dr.async_get(hass), er.async_get(hass)
     return {
-        d.name: sorted(e.entity_id for e in er.async_entries_for_device(ent_reg, d.id))
+        d.name: sorted(
+            e.entity_id
+            for e in er.async_entries_for_device(ent_reg, d.id, include_disabled_entities=True)
+        )
         for d in dr.async_entries_for_config_entry(dev_reg, entry_id)
     }
 
