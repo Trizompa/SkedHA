@@ -160,11 +160,11 @@ def merge_schedule(old: Schedule | None, incoming: dict[str, Any], mode: str) ->
             for key in ("name", "enabled", "category", "priority"):
                 if key in kept:
                     data.setdefault(key, kept[key])
-            # Flags given as bare ids keep the display name they already had.
-            names = {f.id: f.name for f in old.flags}
+            # Flags given as bare ids keep the labels they already had; no flags: keep them.
+            known = {f["id"]: f for f in kept["flags"]}
             data["flags"] = [
-                {"id": f, "name": names.get(f, f)} if isinstance(f, str) else f
-                for f in data.get("flags") or []
+                known.get(f, {"id": f, "name": f}) if isinstance(f, str) else f
+                for f in data.get("flags", kept["flags"]) or []
             ]
         return schedule_from_dict(carry_slot_ids(old, data))
 

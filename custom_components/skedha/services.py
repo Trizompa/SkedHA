@@ -33,6 +33,7 @@ from .model import (
     Group,
     Schedule,
     ValidationError,
+    flags_to_list,
     new_slot_id,
     normalize,
     parse_time,
@@ -40,6 +41,7 @@ from .model import (
     schedule_key,
     schedule_to_dict,
     slugify,
+    validate_flags,
     validate_structure,
 )
 from .transfer import (
@@ -61,7 +63,7 @@ PRIORITY = vol.Any(
     vol.All(vol.Any(None, "", vol.All(cv.string, vol.Lower, PRIORITY_NONE)), lambda _: None),
     vol.All(vol.Coerce(int), vol.Range(min=PRIORITY_HIGHEST, max=PRIORITY_LOWEST)),
 )
-FLAG_SCHEMA = vol.Any(cv.string, {vol.Required("id"): cv.string, vol.Optional("name"): cv.string})
+
 SLOT_SCHEMA = vol.Schema(
     {
         vol.Optional("id"): cv.string,
@@ -77,6 +79,23 @@ SLOT_REF = {
     vol.Optional(ATTR_SLOT_START): cv.string,
 }
 
+FLAG_SCHEMA = vol.Any(
+    cv.string,
+    {
+        vol.Required("id"): cv.string,
+        vol.Optional("name"): cv.string,
+        vol.Optional("off_name"): vol.Any(None, cv.string),
+    },
+)
+GROUP_SCHEMA = vol.Schema(
+    {
+        vol.Optional("id"): cv.string,
+        vol.Required("name"): cv.string,
+        vol.Optional("days", default=list): DAYS,
+        vol.Optional("slots", default=list): vol.All(cv.ensure_list, [SLOT_SCHEMA]),
+    }
+)
+
 SCHEMAS: dict[str, vol.Schema] = {
     "create_schedule": vol.Schema(
         {
@@ -85,6 +104,7 @@ SCHEMAS: dict[str, vol.Schema] = {
             vol.Optional("category"): cv.string,
             vol.Optional("priority"): PRIORITY,
             vol.Optional("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
+            vol.Optional("enabled", default=True): cv.boolean,
         }
     ),
     "edit_schedule": vol.Schema(
@@ -96,6 +116,20 @@ SCHEMAS: dict[str, vol.Schema] = {
             vol.Optional("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
         }
     ),
+    "set_groups": vol.Schema(
+        {
+            vol.Required(ATTR_SCHEDULE): cv.string,
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Required("groups"): vol.All(cv.ensure_list, [GROUP_SCHEMA]),
+        }
+    ),
+    "edit_category": vol.Schema(
+        {
+            vol.Required(ATTR_CATEGORY): cv.string,
+            vol.Required("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
+        }
+    ),
+    "delete_category": vol.Schema({vol.Required(ATTR_CATEGORY): cv.string}),
     "delete_schedule": vol.Schema(
         {vol.Required(ATTR_SCHEDULE): cv.string, vol.Optional(ATTR_CATEGORY): cv.string}
     ),
@@ -184,15 +218,26 @@ def _error(err: ValidationError) -> ServiceValidationError:
     )
 
 
-def _flags(raw: list[Any], old: Schedule | None = None) -> tuple[FlagDef, ...]:
-    names = {f.id: f.name for f in old.flags} if old else {}
+def _flags(raw: list[Any], old: tuple[FlagDef, ...] = ()) -> tuple[FlagDef, ...]:
+    """Flags from a service call. A flag given by id only keeps the labels it had."""
+    known = {f.id: f for f in old}
     out = []
     for item in raw:
         if isinstance(item, str):
-            out.append(FlagDef(item, names.get(item, item)))
-        else:
-            out.append(FlagDef(item["id"], item.get("name") or names.get(item["id"], item["id"])))
-    return tuple(out)
+            out.append(known.get(item, FlagDef(item, item)))
+            continue
+        prev = known.get(item["id"])
+        off_name = item["off_name"] if "off_name" in item else (prev.off_name if prev else None)
+        out.append(
+            FlagDef(
+                item["id"],
+                (item.get("name") or (prev.name if prev else item["id"])).strip(),
+                off_name.strip() if off_name and off_name.strip() else None,
+            )
+        )
+    flags = tuple(out)
+    validate_flags(flags)
+    return flags
 
 
 def _checked(schedule: Schedule) -> Schedule:
@@ -253,6 +298,7 @@ async def _create_schedule(engine: SkedHAEngine, data: dict[str, Any]) -> Servic
             "category": data.get(ATTR_CATEGORY),
             "priority": data.get("priority"),
             "flags": data.get("flags", []),
+            "enabled": data["enabled"],
         }
     )
     if schedule.key in engine.schedules:
@@ -271,25 +317,67 @@ async def _edit_schedule(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceR
         new = replace(new, name=data["name"].strip())
     if "priority" in data:
         new = replace(new, priority=data["priority"])
-    if "flags" in data:
-        flags = _flags(data["flags"], old)
-        keep = {f.id for f in flags}
-        groups = tuple(
-            replace(
-                g,
-                slots=tuple(
-                    replace(s, flags=tuple(f for f in s.flags if f in keep)) for s in g.slots
-                ),
-            )
-            for g in new.groups
-        )
-        new = replace(new, flags=flags, groups=groups)
+    flags = None
+    if "flags" in data:  # flags belong to the category: this changes every schedule in it
+        flags = {old.category: _flags(data["flags"], engine.category_flags.get(old.category, ()))}
     if not new.name:
         raise ValidationError("invalid_name", "Schedule name must be non-empty text")
     await engine.async_apply(
-        {old.key: _checked(new)}, renamed=[old.key] if new.name != old.name else []
+        {old.key: _checked(new)}, renamed=[old.key] if new.name != old.name else [], flags=flags
     )
     return None
+
+
+def _category_members(engine: SkedHAEngine, category: str) -> list[Schedule]:
+    members = [s for s in engine.schedules.values() if s.category == category]
+    if not members:
+        raise ValidationError(
+            "unknown_category", f"Category {category!r} does not exist", category=category
+        )
+    return members
+
+
+async def _edit_category(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    category = data[ATTR_CATEGORY]
+    _category_members(engine, category)
+    flags = _flags(data["flags"], engine.category_flags.get(category, ()))
+    await engine.async_apply({}, flags={category: flags})
+    return None
+
+
+async def _delete_category(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    members = _category_members(engine, data[ATTR_CATEGORY])
+    await engine.async_apply({s.key: None for s in members})
+    return None
+
+
+async def _set_groups(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    """Replace every group of a schedule in one go (the card's Save)."""
+    schedule = _target(engine, data)
+    groups = []
+    taken: set[str] = set()
+    for raw in data["groups"]:
+        gid = raw.get("id") or slugify(raw["name"]) or "group"
+        base, n = gid, 2
+        while gid in taken:  # two new groups with the same name
+            gid, n = f"{base}_{n}", n + 1
+        taken.add(gid)
+        groups.append(
+            {
+                "id": gid,
+                "name": raw["name"],
+                "days": list(raw["days"]),
+                "slots": [dict(sl) for sl in raw["slots"]],
+            }
+        )
+    sent = {"groups": groups}
+    # Slots sent again with the same group and start keep their id: a running slot goes on.
+    carry_slot_ids(schedule, sent)
+    as_dict = schedule_to_dict(schedule)
+    as_dict["groups"] = sent["groups"]
+    new = schedule_from_dict(as_dict)
+    await engine.async_apply({schedule.key: new})
+    return {"groups": [{"id": g.id, "slot_ids": [sl.id for sl in g.slots]} for g in new.groups]}
 
 
 async def _delete_schedule(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
@@ -429,6 +517,8 @@ async def _import(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse
             existing = engine.find(item["id"])
             category = existing.category if existing else DEFAULT_CATEGORY
             item = {**item, ATTR_CATEGORY: category}
+        if "flags" not in item and category in engine.category_flags:
+            item = {**item, "flags": flags_to_list(engine.category_flags[category])}
         key = schedule_key(category, item["id"])
         old = engine.schedules.get(key)
         changed[key] = merge_schedule(old, item, data["mode"])
@@ -444,6 +534,9 @@ HANDLERS: dict[str, tuple[Handler, SupportsResponse]] = {
     "create_schedule": (_create_schedule, SupportsResponse.OPTIONAL),
     "edit_schedule": (_edit_schedule, SupportsResponse.NONE),
     "delete_schedule": (_delete_schedule, SupportsResponse.NONE),
+    "set_groups": (_set_groups, SupportsResponse.OPTIONAL),
+    "edit_category": (_edit_category, SupportsResponse.NONE),
+    "delete_category": (_delete_category, SupportsResponse.NONE),
     "add_group": (_add_group, SupportsResponse.OPTIONAL),
     "edit_group": (_edit_group, SupportsResponse.NONE),
     "remove_group": (_remove_group, SupportsResponse.NONE),

@@ -26,9 +26,13 @@ create_schedule:
             - "5"
             - "none"
     flags:
-      example: '[{"id": "comfort", "name": "Comfort"}]'
+      example: '[{"id": "comfort", "name": "Comfort", "off_name": "Standard"}]'
       selector:
         object:
+    enabled:
+      default: true
+      selector:
+        boolean:
 
 edit_schedule:
   fields:
@@ -67,6 +71,44 @@ delete_schedule:
       selector:
         text:
     category:
+      example: heating
+      selector:
+        text:
+
+set_groups:
+  fields:
+    schedule:
+      required: true
+      example: main
+      selector:
+        text:
+    category:
+      example: heating
+      selector:
+        text:
+    groups:
+      required: true
+      example: '[{"id": "working_days", "name": "Working Days", "days": ["mon", "tue", "wed", "thu", "fri"], "slots": [{"start": "06:30", "end": "07:00", "flags": ["comfort"]}]}]'
+      selector:
+        object:
+
+edit_category:
+  fields:
+    category:
+      required: true
+      example: heating
+      selector:
+        text:
+    flags:
+      required: true
+      example: '[{"id": "comfort", "name": "Comfort", "off_name": "Standard"}]'
+      selector:
+        object:
+
+delete_category:
+  fields:
+    category:
+      required: true
       example: heating
       selector:
         text:

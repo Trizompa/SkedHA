@@ -14,8 +14,9 @@ events and do the actual work.
   "Working Days" (Mon–Fri) and "Weekend" (Sat–Sun), each with its own list of slots.
 - **Slots** with a start and an end: fixed times (`06:30`), `24:00`, or sun times with an offset
   (`sunrise`, `sunset-00:15`, `sunrise+01:00`). Slots can cross midnight. 1 minute to 24 hours.
-- **Custom flags per slot**: each schedule declares its own yes/no flags (for example `boost`)
-  and every slot says which ones are on.
+- **Custom flags per slot**: each category declares its own yes/no flags (for example `boost`,
+  shown as "Boost" when on and "Normal" when off), shared by all its schedules; every slot says
+  which ones are on.
 - **Empty schedules** are allowed.
 - **Categories and priorities**: overlapping schedules of the same category are resolved by
   priority (1 is the highest, 5 the lowest; a schedule without priority comes last), with one sensor per category saying which schedule wins. Categories are independent.
@@ -25,6 +26,7 @@ events and do the actual work.
   Removing it ends it at once.
 - **Import / export** as YAML-shaped data or CSV (spreadsheet friendly).
 - Correct across **midnight** and **daylight saving** changes.
+- **Lovelace card** included: categories, schedules and slots on one card, loaded automatically.
 
 ## Installation (HACS)
 
@@ -43,8 +45,8 @@ name: Main              # display name, can change
 enabled: true
 category: heating       # default: generic; fixed, used in entity ids
 priority: 2             # 1 (highest) to 5 (lowest); leave out for none (always last)
-flags:
-  - {id: boost, name: Boost}
+flags:                  # shared by every schedule of the category
+  - {id: boost, name: Boost, off_name: Normal}
 groups:
   - id: working_days
     name: Working Days
@@ -140,9 +142,12 @@ At the same instant all ends come before all starts. `skedha_active_changed` car
 
 | Action | Purpose |
 |---|---|
-| `skedha.create_schedule` | create an empty schedule (`name`, `id`, `category`, `priority`, `flags`) |
-| `skedha.edit_schedule` | change `name`, `priority` or `flags` (the id and the category never change) |
+| `skedha.create_schedule` | create an empty schedule (`name`, `id`, `category`, `priority`, `flags`, `enabled`) |
+| `skedha.edit_schedule` | change `name`, `priority` or the flags of its category (the id and the category never change) |
 | `skedha.delete_schedule` | delete a schedule and its entities |
+| `skedha.set_groups` | replace all groups of a schedule, with days and slots, in one go |
+| `skedha.edit_category` | set the flags of a category (`id`, `name`, `off_name`) |
+| `skedha.delete_category` | delete every schedule of a category |
 | `skedha.add_group` / `edit_group` / `remove_group` | manage day groups |
 | `skedha.add_slot` | add a slot, returns its `slot_id` |
 | `skedha.edit_slot` / `remove_slot` | change or remove a slot, by `slot` (id) or `group` + `slot_start` |
@@ -166,6 +171,26 @@ data:
   end: "07:00"
   flags: [boost]
 ```
+
+## Card
+
+The integration serves a Lovelace card and loads it on every dashboard, so there is no resource
+to add. Add it to a dashboard:
+
+```yaml
+type: custom:skedha-card
+category: heating        # optional: open this category directly
+back_path: /lovelace/0   # optional: where Back goes from the first screen
+default_duration: 15     # optional: minutes of a new slot
+```
+
+Three screens:
+
+1. **Categories**: tap one to open it; long-press for its flag names or to delete it.
+2. **Schedules** of a category: priority, on/off switch (long-press), new schedules with their
+   groups of days; long-press a name to rename it, change its groups or delete it.
+3. **Slots** of a schedule: a 24-hour timeline, start and duration of each slot, the flag of the
+   category. Changes wait in a list until you save them all at once.
 
 ### CSV format
 

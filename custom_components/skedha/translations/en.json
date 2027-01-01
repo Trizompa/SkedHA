@@ -71,13 +71,17 @@
         },
         "flags": {
           "name": "Flags",
-          "description": "Flags the slots of this schedule can carry: a list of ids, or of objects with id and name."
+          "description": "Flags for the slots of this category: a list of ids, or of objects with id, name (label when on) and off_name (label when off). Flags belong to the category: new ones are added to it."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Whether the new schedule starts on. Default: on."
         }
       }
     },
     "edit_schedule": {
       "name": "Edit schedule",
-      "description": "Changes name, priority or flags. The id and the category never change.",
+      "description": "Changes name, priority or the flags of its category. The id and the category never change.",
       "fields": {
         "schedule": {
           "name": "Schedule",
@@ -97,7 +101,7 @@
         },
         "flags": {
           "name": "Flags",
-          "description": "Flags the slots of this schedule can carry: a list of ids, or of objects with id and name."
+          "description": "Flags of the whole category (every schedule in it): a list of ids, or of objects with id, name (label when on) and off_name (label when off). Slots lose the flags that are left out."
         }
       }
     },
@@ -112,6 +116,48 @@
         "category": {
           "name": "Category",
           "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        }
+      }
+    },
+    "set_groups": {
+      "name": "Set groups",
+      "description": "Replaces every group of a schedule, with its days and slots, in one go. Slots sent again with the same group and start keep their id, so a running slot goes on.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Id of the schedule, e.g. main."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category of the schedule, e.g. heating. Needed only when the same schedule id exists in more than one category."
+        },
+        "groups": {
+          "name": "Groups",
+          "description": "List of groups: id (optional), name, days and slots (start, end, flags)."
+        }
+      }
+    },
+    "edit_category": {
+      "name": "Edit category",
+      "description": "Sets the flags of a category; every schedule in it gets them. Slots lose the flags that are left out.",
+      "fields": {
+        "category": {
+          "name": "Category",
+          "description": "Id of the category, e.g. heating."
+        },
+        "flags": {
+          "name": "Flags",
+          "description": "List of flags: id, name (label when on) and off_name (label when off). An empty list removes every flag."
+        }
+      }
+    },
+    "delete_category": {
+      "name": "Delete category",
+      "description": "Deletes every schedule of a category, with their entities.",
+      "fields": {
+        "category": {
+          "name": "Category",
+          "description": "Id of the category, e.g. heating."
         }
       }
     },
@@ -342,7 +388,7 @@
         "3": "3",
         "4": "4",
         "5": "5 (lowest)",
-        "none": "None (always last)"
+        "none": "None"
       }
     }
   }

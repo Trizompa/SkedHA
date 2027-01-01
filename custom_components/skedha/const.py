@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "skedha"
-VERSION: Final = "0.0.3"  # keep equal to manifest.json (checked by a test)
+VERSION: Final = "0.0.4"  # keep equal to manifest.json (checked by a test)
 
 WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -57,3 +57,7 @@ SIGNAL_CATEGORIES_CHANGED: Final = f"{DOMAIN}_categories_changed"
 SIGNAL_SLOT_EVENT: Final = f"{DOMAIN}_slot_event_{{}}"  # format with the schedule key
 
 NO_WINNER: Final = "none"
+
+# The Lovelace card, served by the integration.
+CARD_FILE: Final = "skedha-card.js"
+CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
@@ -40,8 +40,11 @@ from .const import (
     SIGNAL_UPDATE,
 )
 from .model import (
+    FlagDef,
     Schedule,
     ValidationError,
+    flags_from_list,
+    flags_to_list,
     priority_rank,
     schedule_from_dict,
     schedule_key,
@@ -118,6 +121,8 @@ class SkedHAEngine:
         self.schedules: dict[str, Schedule] = {}
         self.runtime: dict[str, Runtime] = {}
         self.winners: dict[str, Winner] = {}
+        # Flags belong to the category; every schedule in it carries a copy of them.
+        self.category_flags: dict[str, tuple[FlagDef, ...]] = {}
         self.lock = asyncio.Lock()
         self._ctx: TimelineContext | None = None
         self._unsub_timer: CALLBACK_TYPE | None = None
@@ -143,6 +148,14 @@ class SkedHAEngine:
             self.runtime[schedule.key] = self._restore_runtime(
                 schedule, data.get("runtime", {}).get(schedule.key, {})
             )
+        stored = {}
+        for category, raw in (data.get("categories") or {}).items():
+            try:
+                stored[category] = flags_from_list(raw.get("flags"))
+            except ValidationError as err:
+                _LOGGER.error("Ignoring stored flags of category %s: %s", category, err.message)
+        # Before 0.0.4 flags lived on each schedule: their union becomes the category's.
+        self.schedules, self.category_flags = self._share_flags(self.schedules, stored, {})
 
     def _restore_runtime(self, schedule: Schedule, raw: Mapping[str, Any]) -> Runtime:
         runtime = Runtime(
@@ -192,14 +205,78 @@ class SkedHAEngine:
     def categories(self) -> set[str]:
         return {s.category for s in self.schedules.values()}
 
-    def validate(self, changed: Mapping[str, Schedule | None]) -> dict[str, Schedule]:
-        """Check a set of changes against everything else. Returns the resulting schedules."""
-        result = dict(self.schedules)
+    @staticmethod
+    def _share_flags(
+        schedules: Mapping[str, Schedule],
+        current: Mapping[str, tuple[FlagDef, ...]],
+        changed: Mapping[str, Schedule | None],
+        exact: Mapping[str, tuple[FlagDef, ...]] | None = None,
+    ) -> tuple[dict[str, Schedule], dict[str, tuple[FlagDef, ...]]]:
+        """Give every schedule the flags of its category.
+
+        A category keeps its flags; flags that a changed schedule brings and the category
+        lacks are added to it. `exact` replaces the flags of a category: slots lose the
+        flags that are gone. Categories without schedules lose their flags.
+        """
+        flags = {c: tuple(f) for c, f in current.items()}
+        for category, new_flags in (exact or {}).items():
+            flags[category] = tuple(new_flags)
+        ordered = [s for k, s in schedules.items() if k not in changed] + [
+            s for s in changed.values() if s is not None
+        ]
+        for schedule in ordered:
+            base = flags.get(schedule.category)
+            if base is None:
+                flags[schedule.category] = schedule.flags
+                continue
+            known = {f.id for f in base}
+            extra = tuple(f for f in schedule.flags if f.id not in known)
+            if extra and schedule.category not in (exact or {}):
+                flags[schedule.category] = base + extra
+        result = {}
+        for key, schedule in schedules.items():
+            cat_flags = flags[schedule.category]
+            if schedule.flags != cat_flags:
+                keep = {f.id for f in cat_flags}
+                schedule = replace(
+                    schedule,
+                    flags=cat_flags,
+                    groups=tuple(
+                        replace(
+                            g,
+                            slots=tuple(
+                                replace(sl, flags=tuple(f for f in sl.flags if f in keep))
+                                for sl in g.slots
+                            ),
+                        )
+                        for g in schedule.groups
+                    ),
+                )
+            result[key] = schedule
+        used = {s.category for s in result.values()}
+        return result, {c: f for c, f in flags.items() if c in used}
+
+    def validate(
+        self,
+        changed: Mapping[str, Schedule | None],
+        flags: Mapping[str, tuple[FlagDef, ...]] | None = None,
+    ) -> tuple[dict[str, Schedule], dict[str, tuple[FlagDef, ...]]]:
+        """Check a set of changes against everything else.
+
+        Returns the resulting schedules and category flags.
+        """
+        merged = dict(self.schedules)
         for sid, schedule in changed.items():
             if schedule is None:
-                result.pop(sid, None)
+                merged.pop(sid, None)
             else:
-                result[sid] = schedule
+                merged[sid] = schedule
+        result, category_flags = self._share_flags(merged, self.category_flags, changed, flags)
+        # Schedules whose flags or slots changed through their category count as changed.
+        changed = dict(changed)
+        for key, schedule in result.items():
+            if key not in changed and schedule != self.schedules.get(key):
+                changed[key] = schedule
         bases: dict[str, str] = {}
         for key, schedule in result.items():
             other = bases.setdefault(schedule.entity_base, key)
@@ -219,13 +296,24 @@ class SkedHAEngine:
             self.ctx,
             involving=[sid for sid, s in changed.items() if s is not None],
         )
-        return result
+        return result, category_flags
 
     async def async_apply(
-        self, changed: Mapping[str, Schedule | None], *, renamed: Iterable[str] = ()
+        self,
+        changed: Mapping[str, Schedule | None],
+        *,
+        renamed: Iterable[str] = (),
+        flags: Mapping[str, tuple[FlagDef, ...]] | None = None,
     ) -> None:
-        """Validate, commit, save and re-evaluate. Raises ValidationError, changing nothing."""
-        result = self.validate(changed)
+        """Validate, commit, save and re-evaluate. Raises ValidationError, changing nothing.
+
+        `flags` sets the flags of whole categories (see _share_flags).
+        """
+        result, category_flags = self.validate(changed, flags)
+        changed = {
+            **changed,
+            **{k: s for k, s in result.items() if k not in changed and s != self.schedules[k]},
+        }
         old = self.schedules
         old_categories = self.categories
         added = [sid for sid in result if sid not in old]
@@ -235,6 +323,7 @@ class SkedHAEngine:
         }
 
         self.schedules = result
+        self.category_flags = category_flags
         for sid in added:
             self.runtime[sid] = Runtime()
         await self._async_save()
@@ -248,7 +337,7 @@ class SkedHAEngine:
             sid
             for sid, s in changed.items()
             if s is not None
-            and (sid not in old or s.groups != old[sid].groups or s.flags != old[sid].flags)
+            and (sid not in old or s.groups != old[sid].groups or s.flag_ids != old[sid].flag_ids)
         }
         self._evaluate(enabled_now=enabled_now, edited=edited, removed=removed)
         for sid in removed:
@@ -316,6 +405,9 @@ class SkedHAEngine:
             runtime[sid] = item
         return {
             "schedules": [schedule_to_dict(s) for s in self.schedules.values()],
+            "categories": {
+                c: {"flags": flags_to_list(f)} for c, f in sorted(self.category_flags.items())
+            },
             "runtime": runtime,
         }
 

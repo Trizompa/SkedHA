@@ -128,8 +128,14 @@ def parse_time(value: Any, *, is_end: bool) -> TimeSpec:
 
 @dataclass(frozen=True, slots=True)
 class FlagDef:
+    """A flag slots can carry. Flags belong to the category: every schedule in it shares them.
+
+    name is the label when a slot has the flag, off_name (optional) when it has not.
+    """
+
     id: str
     name: str
+    off_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +275,46 @@ def slot_from_dict(data: Any, *, taken_ids: set[str] | None = None) -> Slot:
     )
 
 
+def flags_from_list(raw_flags: Any) -> tuple[FlagDef, ...]:
+    """Flags from plain data: ids, or mappings with id, name and optional off_name."""
+    flags = []
+    for raw in _require_list(raw_flags, "Flags"):
+        if isinstance(raw, str):
+            raw = {"id": raw}
+        raw = _require_mapping(raw, "Flag")
+        flag_id = raw.get("id")
+        off_name = raw.get("off_name")
+        flags.append(
+            FlagDef(
+                id=flag_id,
+                name=_text(raw.get("name", flag_id), "Flag name"),
+                off_name=_text(off_name, "Flag off name") if off_name else None,
+            )
+        )
+    return tuple(flags)
+
+
+def flags_to_list(flags: Iterable[FlagDef]) -> list[dict[str, str]]:
+    out = []
+    for flag in flags:
+        item = {"id": flag.id, "name": flag.name}
+        if flag.off_name:
+            item["off_name"] = flag.off_name
+        out.append(item)
+    return out
+
+
+def validate_flags(flags: Iterable[FlagDef]) -> None:
+    seen: set[str] = set()
+    for flag in flags:
+        _check_slug(flag.id, "Flag id")
+        if flag.id in seen:
+            raise ValidationError(
+                "duplicate_flag", f"Flag {flag.id!r} is declared twice", flag=flag.id
+            )
+        seen.add(flag.id)
+
+
 def schedule_from_dict(data: Any) -> Schedule:
     """Build a schedule from plain data (storage, import, services) and validate its structure."""
     data = _require_mapping(data, "Schedule")
@@ -290,13 +336,7 @@ def schedule_from_dict(data: Any) -> Schedule:
     if not isinstance(enabled, bool):
         raise ValidationError("invalid_structure", "enabled must be true or false")
 
-    flags = []
-    for raw in _require_list(data.get("flags"), "Flags"):
-        if isinstance(raw, str):
-            raw = {"id": raw}
-        raw = _require_mapping(raw, "Flag")
-        flag_id = raw.get("id")
-        flags.append(FlagDef(id=flag_id, name=_text(raw.get("name", flag_id), "Flag name")))
+    flags = flags_from_list(data.get("flags"))
 
     taken: set[str] = set()
     groups = []
@@ -378,7 +418,7 @@ def schedule_to_dict(schedule: Schedule, *, include_ids: bool = True) -> dict[st
     }
     if schedule.priority is not None:  # no priority: the key is simply left out
         data["priority"] = schedule.priority
-    data["flags"] = [{"id": f.id, "name": f.name} for f in schedule.flags]
+    data["flags"] = flags_to_list(schedule.flags)
     data["groups"] = groups
     return data
 
@@ -406,14 +446,8 @@ def validate_structure(schedule: Schedule) -> None:
     _check_slug(schedule.id, "Schedule id")
     _check_slug(schedule.category, "Category")
 
-    flag_ids: set[str] = set()
-    for flag in schedule.flags:
-        _check_slug(flag.id, "Flag id")
-        if flag.id in flag_ids:
-            raise ValidationError(
-                "duplicate_flag", f"Flag {flag.id!r} is declared twice", flag=flag.id
-            )
-        flag_ids.add(flag.id)
+    validate_flags(schedule.flags)
+    flag_ids = set(schedule.flag_ids)
 
     group_ids: set[str] = set()
     day_owner: dict[str, str] = {}
