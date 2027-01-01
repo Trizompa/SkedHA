@@ -8,7 +8,7 @@
  *   default_duration: 15     # optional: minutes of a new slot
  */
 
-const CARD_VERSION = "0.0.6";
+const CARD_VERSION = "0.0.7";
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90, 120];
 const PRIORITIES = ["1", "2", "3", "4", "5", "none"];
@@ -1435,6 +1435,8 @@ input[type=time] { width:104px; padding:0 6px; font-variant-numeric: tabular-num
 .pill { display:flex; align-items:center; justify-content:center; width:72px; height:30px; margin:0; padding:0; line-height:1;
   font-size:13px; border:1px solid rgba(128,128,128,0.4); border-radius:10px; background: var(--sk-card); transition: background-color .15s; }
 .pill.open { border-color: var(--sk-green); }
+/* Priority in the schedule list: no border, like time and duration in the slots */
+.line .pill:not(.open) { border-color: transparent; }
 .pill.dur { width:84px; font-size:14px; }
 .pill.ev { width:104px; font-size:12px; white-space:nowrap; justify-content:flex-start; padding:0 6px; }
 .menu.wide { right:auto; min-width:150px; }
