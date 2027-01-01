@@ -8,7 +8,7 @@
  *   default_duration: 15     # optional: minutes of a new slot
  */
 
-const CARD_VERSION = "0.0.5";
+const CARD_VERSION = "0.0.6";
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90, 120];
 const PRIORITIES = ["1", "2", "3", "4", "5", "none"];
@@ -122,7 +122,7 @@ class SkedHACard extends HTMLElement {
       // screens some browsers also fire contextmenu on a long-press: the timer may already
       // have run, so act only once.
       r.addEventListener("contextmenu", (e) => {
-        const el = e.target.closest("[data-hold]");
+        const el = this._holdTarget(e);
         if (!el) return;
         e.preventDefault();
         clearTimeout(this._holdTimer);
@@ -189,12 +189,14 @@ class SkedHACard extends HTMLElement {
       const s = this._schedule();
       if (!s) {
         this._goSchedules();
-      } else if (this._reloadNext || !this._dirty()) {
-        this._reloadNext = false;
+      } else if (this._saving && JSON.stringify(s.groups) !== this._origKey) {
+        // Our own save: HA can send the new schedule before it answers the call.
         this._saving = false;
         clearTimeout(this._saveTimer);
         this._loadDraft();
-      } else if (JSON.stringify(s.groups) !== this._origKey) {
+      } else if (!this._dirty()) {
+        this._loadDraft();
+      } else if (!this._saving && JSON.stringify(s.groups) !== this._origKey) {
         this._changedElsewhere = true;
       }
     }
@@ -315,9 +317,17 @@ class SkedHACard extends HTMLElement {
 
   // ------------------------------------------------------------------ events
 
+  // A press on a control inside a long-press row (time, duration, flag…) is for that control.
+  _holdTarget(e) {
+    const el = e.target.closest("[data-hold]");
+    if (!el) return null;
+    const ctl = e.target.closest("input, select, textarea, button, .pick");
+    return ctl && ctl !== el && el.contains(ctl) ? null : el;
+  }
+
   _onPointerDown(e) {
     if (e.button > 0) return; // right and middle button: contextmenu handles the right one
-    const el = e.target.closest("[data-hold]");
+    const el = this._holdTarget(e);
     if (!el) return;
     this._holdEl = el;
     this._held = false;
@@ -602,7 +612,15 @@ class SkedHACard extends HTMLElement {
         }
         break;
       }
+      case "slotMenu":
+        u.slotMenu = Number(d.k);
+        u.menu = null;
+        break;
+      case "slotCancel":
+        u.slotMenu = null;
+        break;
       case "delSlot": {
+        u.slotMenu = null;
         const g = this._draft[this._gi];
         g.slots = g.slots.filter((x) => x.key !== Number(d.k));
         this._touch();
@@ -927,11 +945,14 @@ class SkedHACard extends HTMLElement {
       this._saving = false;
       return this._render(true);
     }
-    // The subscription brings the saved schedule and reloads the draft.
-    this._reloadNext = true;
+    if (!this._saving) return; // the saved schedule has already arrived
+    // Otherwise the subscription brings it shortly; if it never differs (nothing really
+    // changed), take what HA has.
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
+      if (!this._saving) return;
       this._saving = false;
+      if (this._schedule()) this._loadDraft();
       this._render(true);
     }, 3000);
   }
@@ -1211,7 +1232,7 @@ class SkedHACard extends HTMLElement {
     const errs = this._errors();
     const now = new Date();
     const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
-    const isNext = (x) => !dirty && s.next && s.next.group === g.id && s.next.slot_id === x.id;
+    const isNext = (x) => !dirty && s.next && s.next.group === g.id && s.next.slot_id === x.id && !g.slots.some((y) => isNow(y));
     const isNow = (x) => !dirty && s.active && s.active.group === g.id && s.active.slot_id === x.id;
 
     const chips = this._draft
@@ -1240,23 +1261,33 @@ class SkedHACard extends HTMLElement {
     const legend =
       (f ? `<span><i></i>${esc(f.off_name || "Standard")}</span><span><i class="flag"></i>${esc(f.name)}</span>` : `<span><i></i>Slot</span>`) +
       (hasEvents ? `<span><i class="ev"></i>Sun event (today)</span>` : "");
+    // Now: green row. Next: a green badge, only when nothing in this group runs now.
+    const anyNow = !!g && g.slots.some((x) => isNow(x));
     const rows = g
       ? g.slots
-          .map((x) => {
+          .map((x, i) => {
             const st = this._status(gi, x);
+            const next = !anyNow && isNext(x);
             let tag = "";
             if (st === "new") tag = `<span class="tag orange">New</span>`;
             else if (st === "edited") tag = `<span class="tag orange">Edited</span>`;
             else if (isNow(x)) tag = `<span class="tag green">Now</span>`;
-            else if (isNext(x)) tag = `<span class="tag green">Next</span>`;
-            const cls = st === "new" ? "new" : st ? "edited" : isNext(x) || isNow(x) ? "next" : "";
+            else if (next) tag = `<span class="tag next">Next</span>`;
+            const cls = st === "new" ? "new" : st ? "edited" : isNow(x) ? "now" : "";
+            // Long-press or right-click on the row (not on its controls): Delete / Cancel.
+            const menu =
+              u.slotMenu === x.key
+                ? `<div class="strip slotstrip"><button class="btn red" data-a="delSlot" data-k="${x.key}">Delete</button>
+                  <button class="btn" data-a="slotCancel">Cancel</button></div>`
+                : "";
+            const wrap = (inner) =>
+              `<div class="sitem ${i === g.slots.length - 1 ? "last" : ""}"><div class="slot ${cls}" data-hold="slotMenu" data-k="${x.key}">${inner}</div>${menu}</div>`;
             const on = f && x.flags.includes(f.id);
             const flagBtn = f
               ? `<button class="btn kind ${on ? "on" : ""}" data-a="flag" data-k="${x.key}" aria-pressed="${!!on}">${esc(on ? f.name : f.off_name || "Standard")}</button>`
               : "";
             if (x.type === "raw") {
-              return `<div class="slot ${cls}"><span class="sun">${esc(x.start)} → ${esc(x.end)}</span>${tag}<span class="grow"></span>${flagBtn}
-                <button class="btn x" data-a="delSlot" data-k="${x.key}" aria-label="Delete slot">✕</button></div>`;
+              return wrap(`<span class="sun">${esc(x.start)} → ${esc(x.end)}</span>${tag}<span class="grow"></span>${flagBtn}`);
             }
             const open = u.menu && u.menu.kind === "dur" && u.menu.k === x.key;
             let startCell = `<input type="time" step="60" value="${hhmm(x.start)}" data-f="start" data-k="${x.key}" aria-label="Slot start">`;
@@ -1279,11 +1310,9 @@ class SkedHACard extends HTMLElement {
                   .map((m) => `<button class="opt ${m === x.dur ? "on" : ""}" data-a="setDur" data-k="${x.key}" data-v="${m}">${durLabel(m)}</button>`)
                   .join("")}</div>`
               : "";
-            return `<div class="slot ${cls}">
-              ${startCell}
+            return wrap(`${startCell}
               <div class="pick" data-menu><button class="pill dur ${open ? "open" : ""}" data-a="durMenu" data-k="${x.key}" aria-label="Duration">${durLabel(x.dur)}</button>${opts}</div>
-              ${tag}<span class="grow"></span>${flagBtn}
-              <button class="btn x" data-a="delSlot" data-k="${x.key}" aria-label="Delete slot">✕</button></div>`;
+              ${tag}<span class="grow"></span>${flagBtn}`);
           })
           .join("")
       : "";
@@ -1322,7 +1351,7 @@ class SkedHACard extends HTMLElement {
       ${yaml}
       ${errs.length ? `<div class="msg err">${esc(errs.join(" "))}</div>` : ""}
       ${pending}
-      <div class="hint out">Tap the timeline to add a slot at that time. + Time Slot starts from now; + Event Slot follows sunrise or sunset. Changes are kept until you save.</div>`;
+      <div class="hint out">Tap the timeline to add a slot at that time. Long-press or right-click a slot to delete it. + Time Slot starts from now; + Event Slot follows sunrise or sunset. Changes are kept until you save.</div>`;
   }
 }
 
@@ -1337,7 +1366,7 @@ button { font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-colo
 button:focus-visible, input:focus-visible { outline:2px solid var(--sk-green); outline-offset:1px; }
 input { font:inherit; font-size:14px; height:32px; padding:0 10px; border-radius:10px; border:1px solid rgba(128,128,128,0.4);
   background: var(--sk-card); color: var(--primary-text-color); min-width:0; }
-input[type=time] { width:92px; padding:0 6px; font-variant-numeric: tabular-nums; }
+input[type=time] { width:104px; padding:0 6px; font-variant-numeric: tabular-nums; }
 .head { display:flex; align-items:center; gap:12px; padding:0 4px; }
 .title { flex:1; display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; min-width:0; }
 .title .t { font-size:18px; font-weight:500; }
@@ -1407,7 +1436,7 @@ input[type=time] { width:92px; padding:0 6px; font-variant-numeric: tabular-nums
   font-size:13px; border:1px solid rgba(128,128,128,0.4); border-radius:10px; background: var(--sk-card); transition: background-color .15s; }
 .pill.open { border-color: var(--sk-green); }
 .pill.dur { width:84px; font-size:14px; }
-.pill.ev { width:118px; font-size:13px; white-space:nowrap; }
+.pill.ev { width:104px; font-size:12px; white-space:nowrap; justify-content:flex-start; padding:0 6px; }
 .menu.wide { right:auto; min-width:150px; }
 .seg { display:flex; gap:2px; padding-bottom:4px; margin-bottom:2px; border-bottom:1px solid var(--sk-sep); }
 .menu { position:absolute; top:34px; left:0; right:0; z-index:5; background: var(--sk-card); border:1px solid rgba(128,128,128,0.35);
@@ -1432,16 +1461,26 @@ input[type=time] { width:92px; padding:0 6px; font-variant-numeric: tabular-nums
 .legend i { width:10px; height:10px; border-radius:3px; background: var(--sk-green); }
 .legend i.flag { background: var(--sk-orange); }
 .legend i.ev { background: var(--sk-btn); background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.55) 0 2px, transparent 2px 4px); }
-.slots { display:flex; flex-direction:column; gap:10px; }
-.slot { display:flex; align-items:center; gap:6px; border:1px solid var(--sk-line); border-radius:10px; padding:6px 8px; }
-.slot.next { border-color: var(--sk-green); background: rgba(76,175,80,0.06); }
-.slot.edited { border-color: var(--sk-orange); }
-.slot.new { border-color: var(--sk-orange); background: rgba(255,165,0,0.10); }
+/* Slots: a list like the schedules list, rows split by a line */
+.slots { display:flex; flex-direction:column; margin-top:-4px; }
+.sitem { border-bottom:1px solid var(--sk-sep); } .sitem.last { border-bottom:none; }
+.slot { display:flex; align-items:center; gap:6px; padding:5px 6px; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.slot input, .slot .pill:not(.open) { border-color: transparent; }
+.slot.now, .slot.new, .slot.edited { --sk-pill-bg: transparent; }
+.slot input, .slot .pill { background: var(--sk-pill-bg, var(--sk-card)); }
+.slotstrip { padding:4px 6px 10px; }
+/* Now: green, clearly; Next: only a lighter hint */
+.slot.now { background: rgba(76,175,80,0.16); }
+.slot.new { background: rgba(255,165,0,0.12); }
+.slot.edited { background: rgba(255,165,0,0.06); }
 .sun { font-size:14px; }
+/* Every control in a slot row is 30px tall, so they line up */
+.slot input, .slot .btn, .slot .pill { height:30px; }
 .tag { font-size:11px; font-weight:500; }
-.tag.green { color:#2e7d32; } .tag.orange { color:#b26a00; }
+.tag.green { color:#2e7d32; }
+.tag.next { color:#fff; background: var(--sk-green); border-radius:6px; padding:2px 6px; } .tag.orange { color:#b26a00; }
 .kind { width:88px; padding:0; font-size:12px; border-color: rgba(128,128,128,0.35); color: var(--secondary-text-color); }
-.kind.on { border-color: var(--sk-orange); background: var(--sk-orange-bg); color: var(--primary-text-color); font-weight:500; }
+.kind.on { border-color: var(--sk-orange); background: var(--sk-orange-bg); color: var(--primary-text-color); }
 .empty { font-size:13px; color: var(--secondary-text-color); padding:12px 4px; text-align:center; }
 .msg { font-size:13px; padding:8px 10px; border-radius:10px; }
 .msg.err { color: var(--sk-red); background: rgba(244,67,54,0.1); }

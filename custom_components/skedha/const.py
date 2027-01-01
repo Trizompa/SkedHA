@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "skedha"
-VERSION: Final = "0.0.5"  # keep equal to manifest.json (checked by a test)
+VERSION: Final = "0.0.6"  # keep equal to manifest.json (checked by a test)
 
 WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
