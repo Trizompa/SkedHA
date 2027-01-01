@@ -381,6 +381,18 @@ class SkedHAEngine:
             if not device.identifiers & keep:
                 dev_reg.async_remove_device(device.id)
 
+    async def async_reorder(self, keys: list[str]) -> None:
+        """Set the order schedules are kept and shown in. Only visual: priorities decide.
+
+        Keys left out keep their relative order after the given ones. Categories are shown in
+        the order their first schedule appears.
+        """
+        order = [k for k in dict.fromkeys(keys) if k in self.schedules]
+        order += [k for k in self.schedules if k not in order]
+        self.schedules = {k: self.schedules[k] for k in order}
+        await self._async_save()
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
     async def _async_save(self) -> None:
         await self.store.async_save(self._data_to_save())
 

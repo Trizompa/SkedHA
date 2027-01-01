@@ -42,6 +42,7 @@
     "set_groups": { "service": "mdi:calendar-week" },
     "edit_category": { "service": "mdi:tag-edit" },
     "delete_category": { "service": "mdi:tag-remove" },
+    "reorder": { "service": "mdi:sort" },
     "add_group": { "service": "mdi:calendar-multiple" },
     "edit_group": { "service": "mdi:calendar-week" },
     "remove_group": { "service": "mdi:calendar-minus" },

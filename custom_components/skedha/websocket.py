@@ -32,7 +32,8 @@ def _occurrence(occ: Occurrence | None) -> dict[str, Any] | None:
 def snapshot(engine: SkedHAEngine) -> dict[str, Any]:
     """Everything the card shows: categories, schedules with slots, what runs now."""
     categories = []
-    for category in sorted(engine.categories):
+    # In the order their first schedule appears (skedha.reorder sets it).
+    for category in dict.fromkeys(s.category for s in engine.schedules.values()):
         winner = engine.winners.get(category)
         categories.append(
             {

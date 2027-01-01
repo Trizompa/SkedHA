@@ -161,6 +161,20 @@
         }
       }
     },
+    "reorder": {
+      "name": "Reorder",
+      "description": "Sets the order the card shows schedules or categories in. Only visual: priorities still decide which schedule wins.",
+      "fields": {
+        "category": {
+          "name": "Category",
+          "description": "Reorder the schedules of this category. Leave out to reorder the categories."
+        },
+        "order": {
+          "name": "Order",
+          "description": "Schedule ids (with category) or category ids, first to last. Those left out follow in their current order."
+        }
+      }
+    },
     "add_group": {
       "name": "Add group",
       "description": "Adds a group of days to a schedule.",

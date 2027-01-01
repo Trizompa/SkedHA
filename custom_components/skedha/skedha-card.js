@@ -8,10 +8,15 @@
  *   default_duration: 15     # optional: minutes of a new slot
  */
 
-const CARD_VERSION = "0.0.4";
+const CARD_VERSION = "0.0.5";
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90, 120];
 const PRIORITIES = ["1", "2", "3", "4", "5", "none"];
+const EVENTS = [["sunrise", "Sunrise"], ["sunset", "Sunset"]];
+const EVENT_NAME = Object.fromEntries(EVENTS);
+const OFFSETS = Array.from({ length: 17 }, (_, i) => (i - 8) * 15); // -2h … +2h
+// Used when sun.sun is missing: the times SkedHA itself uses to decide midnight crossing.
+const SUN_FALLBACK = { sunrise: 360, sunset: 1080 };
 const HOLD_MS = 500;
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -20,13 +25,25 @@ const esc = (v) =>
 const slug = (s) =>
   String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 64);
 const FIXED = /^(\d{1,2}):(\d{2})$/;
+const SUN = /^(sunrise|sunset)(?:([+-])(\d{1,2}):(\d{2}))?$/;
+const parseSun = (v) => {
+  const m = SUN.exec(String(v || "").trim());
+  if (!m) return null;
+  const off = m[2] ? (m[2] === "-" ? -1 : 1) * (Number(m[3]) * 60 + Number(m[4])) : 0;
+  return { ev: m[1], off };
+};
+const sunText = (ev, off) => (off ? `${ev}${off < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}` : ev);
+const offLabel = (off) => {
+  if (!off) return "±0";
+  const a = Math.abs(off);
+  return `${off < 0 ? "−" : "+"}${a >= 60 ? `${Math.floor(a / 60)}h${a % 60 ? ` ${a % 60}` : ""}` : `${a} min`}`;
+};
 const toMin = (s) => {
   const m = FIXED.exec(String(s || "").trim());
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 };
 const hhmm = (min) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`;
 const durLabel = (m) => (m <= 120 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}` : `${m / 60}h`);
-const prioRank = (p) => (p == null ? 6 : Number(p));
 
 function relTime(iso) {
   const d = new Date(iso);
@@ -51,19 +68,31 @@ function clockOf(iso) {
   return isNaN(d.getTime()) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// A slot as the editor sees it: fixed times become start + duration, sun times stay as text.
+// A slot as the editor sees it. Fixed times become start + duration (type time); a start and
+// end on the same sun event become event + offset + duration (type event); anything else
+// (for example sunset → 22:00) stays as text (type raw) and can only be deleted or reflagged.
 function draftSlot(sl) {
   const a = toMin(sl.start);
   let b = toMin(sl.end);
   const flags = [...(sl.flags || [])];
-  if (a === null || b === null) return { id: sl.id, fixed: false, start: sl.start, end: sl.end, flags };
+  const sa = parseSun(sl.start);
+  const sb = parseSun(sl.end);
+  if (sa && sb && sa.ev === sb.ev && sb.off > sa.off) {
+    return { id: sl.id, fixed: false, type: "event", ev: sa.ev, off: sa.off, dur: sb.off - sa.off, flags };
+  }
+  if (a === null || b === null) return { id: sl.id, fixed: false, type: "raw", start: sl.start, end: sl.end, flags };
   if (b === 0) b = 1440;
   const dur = b > a ? b - a : b + 1440 - a;
-  return { id: sl.id, fixed: true, start: a, dur, flags };
+  return { id: sl.id, fixed: true, type: "time", start: a, dur, flags };
 }
 
 function slotOut(s) {
-  if (!s.fixed) return { id: s.id, start: s.start, end: s.end, flags: s.flags };
+  if (s.type === "raw") return { id: s.id, start: s.start, end: s.end, flags: s.flags };
+  if (s.type === "event") {
+    const out = { start: sunText(s.ev, s.off), end: sunText(s.ev, s.off + s.dur), flags: s.flags };
+    if (s.id) out.id = s.id;
+    return out;
+  }
   const e = s.start + s.dur;
   const end = e === 1440 ? "24:00" : hhmm(e % 1440);
   const out = { start: hhmm(s.start), end, flags: s.flags };
@@ -89,8 +118,19 @@ class SkedHACard extends HTMLElement {
       r.addEventListener("pointerdown", (e) => this._onPointerDown(e));
       r.addEventListener("pointerup", (e) => this._onPointerUp(e));
       r.addEventListener("pointercancel", () => this._cancelHold());
+      // Right-click does what a long-press does (as elsewhere in Home Assistant). On touch
+      // screens some browsers also fire contextmenu on a long-press: the timer may already
+      // have run, so act only once.
       r.addEventListener("contextmenu", (e) => {
-        if (e.target.closest("[data-hold]")) e.preventDefault();
+        const el = e.target.closest("[data-hold]");
+        if (!el) return;
+        e.preventDefault();
+        clearTimeout(this._holdTimer);
+        this._holdEl = null;
+        // The redraw after a long-press replaces the element, so compare times, not elements.
+        if (Date.now() - (this._heldAt || 0) < 1500) return;
+        this._held = true;
+        this._act(el.dataset.hold, el, e);
       });
       r.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && e.target.dataset && e.target.dataset.f === "start") e.target.blur();
@@ -170,9 +210,29 @@ class SkedHACard extends HTMLElement {
 
   _members(cat = this._cat) {
     if (!this._data) return [];
-    return this._data.schedules
-      .filter((s) => s.category === cat)
-      .sort((a, b) => prioRank(a.priority) - prioRank(b.priority) || a.name.localeCompare(b.name));
+    // SkedHA keeps the order set with Reorder; it is only visual (priority decides).
+    return this._ordered(this._data.schedules.filter((s) => s.category === cat));
+  }
+
+  // While reordering, show the order being edited.
+  _ordered(list) {
+    const order = this._ui.reorder && this._ui.order;
+    if (!order) return list;
+    const at = (x) => (order.includes(x.id) ? order.indexOf(x.id) : 1e4);
+    return [...list].sort((a, b) => at(a) - at(b));
+  }
+
+  _arrows(id, i, n) {
+    return `<div class="arrows">
+      <button class="btn arrow" data-a="move" data-id="${esc(id)}" data-d="-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>▲</button>
+      <button class="btn arrow" data-a="move" data-id="${esc(id)}" data-d="1" aria-label="Move down" ${i === n - 1 ? "disabled" : ""}>▼</button></div>`;
+  }
+
+  // "+ New …" with Reorder beside it; while reordering, only Done.
+  _addRow(addBtn, count) {
+    if (this._ui.reorder) return `<button class="btn big done" data-a="reorderDone">Done</button>`;
+    if (count < 2) return addBtn;
+    return `<div class="row1 addrow">${addBtn}<button class="btn big reorder" data-a="reorderStart">Reorder</button></div>`;
   }
 
   _schedule() {
@@ -256,6 +316,7 @@ class SkedHACard extends HTMLElement {
   // ------------------------------------------------------------------ events
 
   _onPointerDown(e) {
+    if (e.button > 0) return; // right and middle button: contextmenu handles the right one
     const el = e.target.closest("[data-hold]");
     if (!el) return;
     this._holdEl = el;
@@ -263,11 +324,13 @@ class SkedHACard extends HTMLElement {
     clearTimeout(this._holdTimer);
     this._holdTimer = setTimeout(() => {
       this._held = true;
+      this._heldAt = Date.now();
       this._act(el.dataset.hold, el, e);
     }, HOLD_MS);
   }
 
   _onPointerUp(e) {
+    if (e.button > 0) return;
     const el = this._holdEl;
     this._holdEl = null;
     clearTimeout(this._holdTimer);
@@ -366,6 +429,27 @@ class SkedHACard extends HTMLElement {
       case "closeUi":
         this._ui = {};
         break;
+      case "reorderStart": {
+        const ids = this._level === "categories" ? this._data.categories.map((c) => c.id) : this._members().map((x) => x.id);
+        const what = this._level === "categories" ? "categories" : "schedules";
+        this._ui = { reorder: true, order: ids };
+        this._msg = { type: "info", text: `Use ▲ ▼ to move ${what}, then tap Done.` };
+        break;
+      }
+      case "move": {
+        const o = u.order;
+        const i = o.indexOf(d.id);
+        const j = i + Number(d.d);
+        if (i >= 0 && j >= 0 && j < o.length) [o[i], o[j]] = [o[j], o[i]];
+        break;
+      }
+      case "reorderDone": {
+        const data = { order: u.order };
+        if (this._level !== "categories") data.category = this._cat;
+        this._ui = {};
+        this._call("reorder", data, "Order saved.");
+        return;
+      }
       // ---- schedules
       case "openSched":
         this._openSchedule(d.id);
@@ -470,6 +554,31 @@ class SkedHACard extends HTMLElement {
       case "addSlot": {
         const now = new Date();
         this._addSlot(now.getHours() * 60 + now.getMinutes(), "button");
+        break;
+      }
+      case "addEvent":
+        this._addEventSlot();
+        break;
+      case "evMenu":
+        u.menu = u.menu && u.menu.kind === "ev" && u.menu.k === Number(d.k) ? null : { kind: "ev", k: Number(d.k) };
+        break;
+      case "setEv": {
+        const s = this._slotByKey(Number(d.k));
+        if (s) {
+          s.ev = d.v;
+          this._sortGroup();
+          this._touch();
+        }
+        break;
+      }
+      case "setOff": {
+        const s = this._slotByKey(Number(d.k));
+        u.menu = null;
+        if (s) {
+          s.off = Number(d.v);
+          this._sortGroup();
+          this._touch();
+        }
         break;
       }
       case "durMenu":
@@ -624,6 +733,26 @@ class SkedHACard extends HTMLElement {
     this._loadDraft();
   }
 
+  // Today's sunrise and sunset in minutes, from sun.sun (next_rising / next_setting).
+  _sunToday() {
+    const a = (this._hass && this._hass.states["sun.sun"] && this._hass.states["sun.sun"].attributes) || {};
+    const min = (iso) => {
+      const d = new Date(iso);
+      return isNaN(d.getTime()) ? null : d.getHours() * 60 + d.getMinutes();
+    };
+    return {
+      sunrise: min(a.next_rising) ?? SUN_FALLBACK.sunrise,
+      sunset: min(a.next_setting) ?? SUN_FALLBACK.sunset,
+    };
+  }
+
+  // Start in minutes today (events: estimated from today's sun), null for raw slots.
+  _est(s, sun = this._sunToday()) {
+    if (s.type === "time") return s.start;
+    if (s.type === "event") return (((sun[s.ev] + s.off) % 1440) + 1440) % 1440;
+    return null;
+  }
+
   _slotByKey(k) {
     for (const g of this._draft || []) for (const s of g.slots) if (s.key === k) return s;
     return null;
@@ -631,18 +760,65 @@ class SkedHACard extends HTMLElement {
 
   _sortGroup() {
     const g = this._draft[this._gi];
-    g.slots.sort((a, b) => (a.fixed ? a.start : 1e4) - (b.fixed ? b.start : 1e4));
+    const sun = this._sunToday();
+    const at = (x) => this._est(x, sun) ?? 1e4;
+    g.slots.sort((a, b) => at(a) - at(b));
   }
 
   // Same rule as the Scheduler Manager: first start >= from on a 15-minute grid where a
   // default-length slot fits; wraps to 00:00; null when the day is full.
   _findFree(slots, from, dur) {
-    const fixed = slots.filter((s) => s.fixed);
-    const free = (c) => fixed.every((s) => !(c < s.start + s.dur && s.start < c + dur));
+    const free = (c) => this._clear(slots, c, dur);
     const first = Math.ceil(Math.max(0, from) / 15) * 15;
     for (let c = first; c + dur <= 1440; c += 15) if (free(c)) return c;
     for (let c = 0; c < first && c + dur <= 1440; c += 15) if (free(c)) return c;
     return null;
+  }
+
+  // True when [c, c + dur) overlaps no time or event slot (events at today's estimate).
+  _clear(slots, c, dur, skip = null) {
+    const sun = this._sunToday();
+    return slots.every((s) => {
+      const a = s === skip ? null : this._est(s, sun);
+      return a === null || !(c < a + s.dur && a < c + dur);
+    });
+  }
+
+  // Event slot: at sunset (then sunrise), at the first offset in 15-minute steps, after then
+  // before the event, where it fits today.
+  _addEventSlot() {
+    const g = this._draft[this._gi];
+    const dur = this._config.default_duration;
+    const sun = this._sunToday();
+    const steps = [0, ...Array.from({ length: 16 }, (_, i) => (i + 1) * 15), ...Array.from({ length: 16 }, (_, i) => -(i + 1) * 15)];
+    let pick = null;
+    for (const ev of ["sunset", "sunrise"]) {
+      for (const off of steps) {
+        const c = sun[ev] + off;
+        if (c >= 0 && c + dur <= 1440 && this._clear(g.slots, c, dur)) {
+          pick = { ev, off };
+          break;
+        }
+      }
+      if (pick) break;
+    }
+    if (!pick) {
+      this._msg = { type: "warn", text: `There's no free space near sunrise or sunset for a ${dur}-minute slot.` };
+      return;
+    }
+    g.slots.push({ id: null, fixed: false, type: "event", ev: pick.ev, off: pick.off, dur, flags: [], key: ++this._uid });
+    this._sortGroup();
+    this._touch();
+    const f = this._flag();
+    const tail = f ? ` Choose ${f.off_name || "Standard"} or ${f.name}, then save.` : " Then save.";
+    this._msg = {
+      type: "info",
+      text: `Event slot added at ${this._evText(pick.ev, pick.off)} (about ${hhmm(sun[pick.ev] + pick.off)} today). It moves with the season.${tail}`,
+    };
+  }
+
+  _evText(ev, off) {
+    return `${EVENT_NAME[ev].toLowerCase()}${off ? ` ${offLabel(off)}` : ""}`;
   }
 
   _addSlot(requested, source) {
@@ -653,7 +829,7 @@ class SkedHACard extends HTMLElement {
       this._msg = { type: "warn", text: `There's no free space left for a ${dur}-minute slot.` };
       return;
     }
-    g.slots.push({ id: null, fixed: true, start, dur, flags: [], key: ++this._uid });
+    g.slots.push({ id: null, fixed: true, type: "time", start, dur, flags: [], key: ++this._uid });
     this._sortGroup();
     this._touch();
     const f = this._flag();
@@ -670,7 +846,8 @@ class SkedHACard extends HTMLElement {
   _status(gi, s) {
     const o = this._orig[gi] && this._orig[gi].slots.find((x) => x.key === s.key);
     if (!o) return "new";
-    if (o.start !== s.start || o.dur !== s.dur || o.end !== s.end || o.flags.join() !== s.flags.join()) return "edited";
+    if (o.start !== s.start || o.dur !== s.dur || o.end !== s.end || o.ev !== s.ev || o.off !== s.off || o.flags.join() !== s.flags.join())
+      return "edited";
     return null;
   }
 
@@ -681,7 +858,9 @@ class SkedHACard extends HTMLElement {
   }
 
   _slotText(s) {
-    return s.fixed ? hhmm(s.start) : `${s.start}–${s.end}`;
+    if (s.type === "time") return hhmm(s.start);
+    if (s.type === "event") return this._evText(s.ev, s.off);
+    return `${s.start}–${s.end}`;
   }
 
   _diff() {
@@ -699,13 +878,14 @@ class SkedHACard extends HTMLElement {
           continue;
         }
         const ch = [];
-        if (o.start !== s.start) ch.push(`${hhmm(o.start)} → ${hhmm(s.start)}`);
+        if (s.type === "time" && o.start !== s.start) ch.push(`${hhmm(o.start)} → ${hhmm(s.start)}`);
+        if (s.type === "event" && (o.ev !== s.ev || o.off !== s.off)) ch.push(`→ ${this._evText(s.ev, s.off)}`);
         if (o.dur !== s.dur) ch.push(`${o.dur} → ${s.dur} min`);
         if (o.flags.join() !== s.flags.join()) ch.push(`${this._kind(o)} → ${kind}`);
         if (ch.length) lines.push(`${pre}~ ${this._slotText(o)} · ${ch.join(", ")}`);
       }
       const keys = new Set(g.slots.map((s) => s.key));
-      for (const o of og.slots) if (!keys.has(o.key)) lines.push(`${pre}− ${this._slotText(o)}${o.fixed ? ` · ${o.dur} min` : ""}`);
+      for (const o of og.slots) if (!keys.has(o.key)) lines.push(`${pre}− ${this._slotText(o)}${o.type !== "raw" ? ` · ${o.dur} min` : ""}`);
     });
     return lines;
   }
@@ -714,11 +894,18 @@ class SkedHACard extends HTMLElement {
     const out = [];
     const g = this._draft && this._draft[this._gi];
     if (!g) return out;
-    const fixed = g.slots.filter((s) => s.fixed);
-    for (let i = 0; i < fixed.length; i++) {
-      const s = fixed[i];
-      const n = fixed[i + 1];
-      if (n && s.start + s.dur > n.start) out.push(`The ${hhmm(s.start)} and ${hhmm(n.start)} slots overlap.`);
+    const sun = this._sunToday();
+    const list = g.slots
+      .filter((s) => s.type !== "raw")
+      .map((s) => ({ s, a: this._est(s, sun) }))
+      .sort((x, y) => x.a - y.a);
+    for (let i = 0; i + 1 < list.length; i++) {
+      const { s, a } = list[i];
+      const n = list[i + 1];
+      if (a + s.dur > n.a) {
+        const today = s.type === "event" || n.s.type === "event" ? " today" : "";
+        out.push(`The ${this._slotText(s)} and ${this._slotText(n.s)} slots overlap${today}.`);
+      }
     }
     return out;
   }
@@ -864,7 +1051,8 @@ class SkedHACard extends HTMLElement {
 
   _renderCategories() {
     const u = this._ui;
-    const cats = this._data.categories;
+    const cats = this._ordered(this._data.categories);
+    const ro = !!u.reorder;
     const rows = cats
       .map((c, i) => {
         const members = this._members(c.id);
@@ -887,6 +1075,11 @@ class SkedHACard extends HTMLElement {
             <div class="row2"><button class="btn" data-a="closeUi">Cancel</button>
             <button class="btn" data-a="catSaveSettings" data-id="${esc(c.id)}">Save</button></div></div>`;
         }
+        if (ro) {
+          return `<div class="item ${i === cats.length - 1 ? "last" : ""}"><div class="line">${this._dot(!!winner)}
+            <div class="name grow"><span>${esc(c.name)}</span><span class="small ${subCls}">${esc(sub)}</span></div>
+            ${this._arrows(c.id, i, cats.length)}</div></div>`;
+        }
         return `<div class="item ${i === cats.length - 1 ? "last" : ""}">
           <div class="line tap" data-a="openCat" data-hold="catMenu" data-id="${esc(c.id)}">
             ${this._dot(!!winner)}
@@ -902,12 +1095,12 @@ class SkedHACard extends HTMLElement {
         ${this._flagForm()}
         <div class="hint">A category exists as long as it has at least one schedule.</div>
         <div class="row2"><button class="btn" data-a="closeUi">Cancel</button><button class="btn" data-a="createCat">Create</button></div></div>`
-      : `<button class="btn big dashed" data-a="newCat">+ New category</button>`;
+      : this._addRow(`<button class="btn big dashed" data-a="newCat">+ New category</button>`, cats.length);
     return `${this._header("Categories", "SkedHA")}
-      <div class="box list"><div class="cols"><span class="dotsp"></span><span class="grow">Category</span></div>
+      <div class="box list"><div class="cols"><span class="dotsp"></span><span class="grow">Category</span>${ro ? `<span class="rc">Order</span>` : ""}</div>
       ${rows || `<div class="empty">No categories yet.</div>`}</div>
       ${form}
-      <div class="hint out">Tap a category to open its schedules. Long-press for settings or delete.</div>`;
+      <div class="hint out">Tap a category to open its schedules. Long-press or right-click for settings or delete. Reorder changes only the order shown.</div>`;
   }
 
   _prioButton(id, value, form = false) {
@@ -950,6 +1143,7 @@ class SkedHACard extends HTMLElement {
     const cat = this._category();
     if (!cat) return `${this._header(this._cat || "", "Category")}<div class="box pad muted">This category has no schedules.</div>`;
     const members = this._members();
+    const ro = !!u.reorder;
     const winner = cat.active && members.find((s) => s.id === cat.active);
     const rows = members
       .map((s, i) => {
@@ -963,6 +1157,11 @@ class SkedHACard extends HTMLElement {
           sub = `Next: ${relTime(s.next.start)}`;
           subCls = "strong";
         } else if (s.enabled && !s.groups.some((g) => g.slots.length)) sub = "No slots yet";
+        if (ro) {
+          return `<div class="item ${i === members.length - 1 ? "last" : ""}"><div class="line">${this._dot(running)}
+            <div class="name grow"><span class="${s.enabled ? "" : "muted"}">${esc(s.name)}</span>${sub ? `<span class="small ${subCls}">${esc(sub)}</span>` : ""}</div>
+            ${this._arrows(s.id, i, members.length)}</div></div>`;
+        }
         const nameCell =
           u.rename === s.id
             ? `<div class="grow row1"><input data-f="newName" value="${esc(u.newName)}"><button class="btn" data-a="saveName" data-id="${esc(s.id)}">Save</button></div>`
@@ -993,12 +1192,12 @@ class SkedHACard extends HTMLElement {
         ${this._groupEditor()}
         <div class="hint">It starts off, with no slots. Tap it afterwards to add slots.</div>
         <div class="row2"><button class="btn" data-a="closeUi">Cancel</button><button class="btn" data-a="createSched">Create</button></div></div>`
-      : `<button class="btn big dashed" data-a="newSched">+ New schedule</button>`;
+      : this._addRow(`<button class="btn big dashed" data-a="newSched">+ New schedule</button>`, members.length);
     const active = winner ? `<span class="small green">Active: ${esc(winner.name)}</span>` : "";
     return `${this._header(cat.name, "Category", active)}
-      <div class="box list"><div class="cols"><span class="dotsp"></span><span class="grow">Schedule</span><span class="pc">Priority</span><span class="oc">On</span></div>
+      <div class="box list"><div class="cols"><span class="dotsp"></span><span class="grow">Schedule</span>${ro ? `<span class="rc">Order</span>` : `<span class="pc">Priority</span><span class="oc">On</span>`}</div>
       ${rows}</div>${form}
-      <div class="hint out">Tap a schedule to edit its slots. Long-press its name to rename it, change its groups or delete it. Long-press the switch to turn it on or off.</div>`;
+      <div class="hint out">Tap a schedule to edit its slots. Long-press or right-click its name to rename it, change its groups or delete it, and the switch to turn it on or off. Reorder changes only the order shown: priority still decides which schedule wins.</div>`;
   }
 
   _renderSlots() {
@@ -1021,21 +1220,26 @@ class SkedHACard extends HTMLElement {
     const days = g
       ? DAYS.map(([k, l]) => `<span class="day ro ${g.days.includes(k) ? "on" : ""}" title="${k}">${l}</span>`).join("")
       : "";
+    const sun = this._sunToday();
+    const hasEvents = !!g && g.slots.some((x) => x.type === "event");
     const bars = g
       ? g.slots
-          .filter((x) => x.fixed)
+          .filter((x) => x.type !== "raw")
           .map((x) => {
+            const a = this._est(x, sun);
             const st = this._status(gi, x);
             const on = f && x.flags.includes(f.id);
-            const w = Math.max(((Math.min(x.start + x.dur, 1440) - x.start) / 1440) * 100, 0.8);
-            return `<div class="bar ${on ? "flag" : ""} ${st === "new" ? "new" : isNext(x) ? "next" : ""}" style="left:${(x.start / 1440) * 100}%;width:${w}%" title="${hhmm(x.start)} · ${x.dur} min"></div>`;
+            const w = Math.max(((Math.min(a + x.dur, 1440) - a) / 1440) * 100, 0.8);
+            const ev = x.type === "event";
+            const title = ev ? `${this._slotText(x)} (about ${hhmm(a)} today) · ${x.dur} min` : `${hhmm(a)} · ${x.dur} min`;
+            return `<div class="bar ${on ? "flag" : ""} ${ev ? "ev" : ""} ${st === "new" ? "new" : isNext(x) ? "next" : ""}" style="left:${(a / 1440) * 100}%;width:${w}%" title="${esc(title)}"></div>`;
           })
           .join("")
       : "";
-    const run = g ? g.slots.filter((x) => x.fixed).reduce((a, x) => a + x.dur, 0) : 0;
-    const legend = f
-      ? `<span><i></i>${esc(f.off_name || "Standard")}</span><span><i class="flag"></i>${esc(f.name)}</span>`
-      : `<span><i></i>Slot</span>`;
+    const run = g ? g.slots.filter((x) => x.type !== "raw").reduce((a, x) => a + x.dur, 0) : 0;
+    const legend =
+      (f ? `<span><i></i>${esc(f.off_name || "Standard")}</span><span><i class="flag"></i>${esc(f.name)}</span>` : `<span><i></i>Slot</span>`) +
+      (hasEvents ? `<span><i class="ev"></i>Sun event (today)</span>` : "");
     const rows = g
       ? g.slots
           .map((x) => {
@@ -1050,11 +1254,25 @@ class SkedHACard extends HTMLElement {
             const flagBtn = f
               ? `<button class="btn kind ${on ? "on" : ""}" data-a="flag" data-k="${x.key}" aria-pressed="${!!on}">${esc(on ? f.name : f.off_name || "Standard")}</button>`
               : "";
-            if (!x.fixed) {
+            if (x.type === "raw") {
               return `<div class="slot ${cls}"><span class="sun">${esc(x.start)} → ${esc(x.end)}</span>${tag}<span class="grow"></span>${flagBtn}
                 <button class="btn x" data-a="delSlot" data-k="${x.key}" aria-label="Delete slot">✕</button></div>`;
             }
             const open = u.menu && u.menu.kind === "dur" && u.menu.k === x.key;
+            let startCell = `<input type="time" step="60" value="${hhmm(x.start)}" data-f="start" data-k="${x.key}" aria-label="Slot start">`;
+            if (x.type === "event") {
+              const evOpen = u.menu && u.menu.kind === "ev" && u.menu.k === x.key;
+              const evOpts = evOpen
+                ? `<div class="menu wide" data-menu><div class="seg">${EVENTS.map(
+                    ([k, l]) => `<button class="opt ${k === x.ev ? "on" : ""}" data-a="setEv" data-k="${x.key}" data-v="${k}">${l}</button>`
+                  ).join("")}</div>${[...new Set([...OFFSETS, x.off])]
+                    .sort((a, b) => a - b)
+                    .map((o) => `<button class="opt ${o === x.off ? "on" : ""}" data-a="setOff" data-k="${x.key}" data-v="${o}">${offLabel(o)}</button>`)
+                    .join("")}</div>`
+                : "";
+              const short = `${EVENT_NAME[x.ev]}${x.off ? ` ${offLabel(x.off).replace(" min", "")}` : ""}`;
+              startCell = `<div class="pick" data-menu><button class="pill ev ${evOpen ? "open" : ""}" data-a="evMenu" data-k="${x.key}" aria-label="Sun event and offset" title="About ${hhmm(this._est(x, sun))} today">☀ ${esc(short)}</button>${evOpts}</div>`;
+            }
             const opts = open
               ? `<div class="menu" data-menu>${[...new Set([...DURATIONS, x.dur])]
                   .sort((a, b) => a - b)
@@ -1062,7 +1280,7 @@ class SkedHACard extends HTMLElement {
                   .join("")}</div>`
               : "";
             return `<div class="slot ${cls}">
-              <input type="time" step="60" value="${hhmm(x.start)}" data-f="start" data-k="${x.key}" aria-label="Slot start">
+              ${startCell}
               <div class="pick" data-menu><button class="pill dur ${open ? "open" : ""}" data-a="durMenu" data-k="${x.key}" aria-label="Duration">${durLabel(x.dur)}</button>${opts}</div>
               ${tag}<span class="grow"></span>${flagBtn}
               <button class="btn x" data-a="delSlot" data-k="${x.key}" aria-label="Delete slot">✕</button></div>`;
@@ -1091,15 +1309,20 @@ class SkedHACard extends HTMLElement {
         <div class="tl" data-a="timeline">${bars}<div class="now" style="left:${nowPct}%"></div></div>
         <div class="ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
         <div class="legend">${legend}</div>
-        <div class="slots">${rows || `<div class="empty">No slots yet. Tap the timeline or use "Add slot".</div>`}</div>`
+        <div class="slots">${rows || `<div class="empty">No slots yet. Tap the timeline or add one below.</div>`}</div>`
             : ""
         }
       </div>
-      ${g ? `<div class="row2"><button class="btn big dashed" data-a="addSlot">+ Add slot</button><button class="btn big" data-a="yaml">${u.yaml ? "Hide YAML" : "Show YAML"}</button></div>` : ""}
+      ${
+        g
+          ? `<div class="row3"><button class="btn big dashed" data-a="addSlot">+ Time Slot</button><button class="btn big dashed" data-a="addEvent">+ Event Slot</button>
+        <button class="btn big yamlbtn ${u.yaml ? "on" : ""}" data-a="yaml" aria-pressed="${!!u.yaml}">YAML</button></div>`
+          : ""
+      }
       ${yaml}
       ${errs.length ? `<div class="msg err">${esc(errs.join(" "))}</div>` : ""}
       ${pending}
-      <div class="hint out">Tap the timeline to add a slot at that time. + Add slot starts from now. Changes are kept until you save.</div>`;
+      <div class="hint out">Tap the timeline to add a slot at that time. + Time Slot starts from now; + Event Slot follows sunrise or sunset. Changes are kept until you save.</div>`;
   }
 }
 
@@ -1151,6 +1374,12 @@ input[type=time] { width:92px; padding:0 6px; font-variant-numeric: tabular-nums
 .btn[disabled] { opacity:.6; cursor:default; }
 .row1 { display:flex; gap:6px; align-items:center; } .row1.bottom { align-items:flex-end; gap:8px; }
 .row2 { display:flex; gap:8px; } .row2 > * { flex:1; }
+.addrow { gap:8px; } .addrow > .dashed { flex:1; } .btn.big.reorder { width:96px; flex:none; }
+.btn.done { border-color: var(--sk-green); background: var(--sk-green-bg); font-weight:500; }
+.arrows { display:flex; gap:6px; flex:none; } .rc { width:78px; text-align:center; }
+.btn.arrow { width:36px; height:30px; padding:0; font-size:12px; } .btn.arrow[disabled] { opacity:.35; }
+.row3 { display:flex; gap:8px; } .row3 > * { flex:1; min-width:0; } .row3 > .yamlbtn { flex:none; width:64px; padding:0; }
+.yamlbtn.on { border-color: var(--sk-green); background: var(--sk-green-bg); }
 .field { display:flex; flex-direction:column; gap:4px; font-size:12px; color: var(--secondary-text-color); }
 .field.center { align-items:center; }
 .lbl { font-size:11px; color: var(--secondary-text-color); }
@@ -1178,6 +1407,9 @@ input[type=time] { width:92px; padding:0 6px; font-variant-numeric: tabular-nums
   font-size:13px; border:1px solid rgba(128,128,128,0.4); border-radius:10px; background: var(--sk-card); transition: background-color .15s; }
 .pill.open { border-color: var(--sk-green); }
 .pill.dur { width:84px; font-size:14px; }
+.pill.ev { width:118px; font-size:13px; white-space:nowrap; }
+.menu.wide { right:auto; min-width:150px; }
+.seg { display:flex; gap:2px; padding-bottom:4px; margin-bottom:2px; border-bottom:1px solid var(--sk-sep); }
 .menu { position:absolute; top:34px; left:0; right:0; z-index:5; background: var(--sk-card); border:1px solid rgba(128,128,128,0.35);
   border-radius:10px; padding:4px; display:flex; flex-direction:column; gap:2px; box-shadow:0 4px 12px rgba(0,0,0,0.12); max-height:260px; overflow:auto; }
 .opt { display:flex; align-items:center; justify-content:center; width:100%; margin:0; height:28px; padding:0; line-height:1; font-size:13px;
@@ -1190,6 +1422,7 @@ input[type=time] { width:92px; padding:0 6px; font-variant-numeric: tabular-nums
 .tl { position:relative; height:32px; border-radius:10px; border:1px solid var(--sk-line); background: var(--secondary-background-color, rgba(127,127,127,.08)); cursor:copy; }
 .bar { position:absolute; top:5px; bottom:5px; border-radius:2px; background: var(--sk-green); pointer-events:none; }
 .bar.flag { background: var(--sk-orange); }
+.bar.ev { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.45) 0 3px, transparent 3px 6px); }
 .bar.next { outline:2px solid var(--sk-green); outline-offset:1px; }
 .bar.new { outline:2px solid var(--primary-text-color); outline-offset:1px; top:2px; bottom:2px; }
 .now { position:absolute; top:-4px; bottom:-4px; width:2px; background: var(--error-color, #f44336); pointer-events:none; }
@@ -1198,6 +1431,7 @@ input[type=time] { width:92px; padding:0 6px; font-variant-numeric: tabular-nums
 .legend span { display:flex; align-items:center; gap:5px; }
 .legend i { width:10px; height:10px; border-radius:3px; background: var(--sk-green); }
 .legend i.flag { background: var(--sk-orange); }
+.legend i.ev { background: var(--sk-btn); background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.55) 0 2px, transparent 2px 4px); }
 .slots { display:flex; flex-direction:column; gap:10px; }
 .slot { display:flex; align-items:center; gap:6px; border:1px solid var(--sk-line); border-radius:10px; padding:6px 8px; }
 .slot.next { border-color: var(--sk-green); background: rgba(76,175,80,0.06); }

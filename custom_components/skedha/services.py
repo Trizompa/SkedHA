@@ -129,6 +129,12 @@ SCHEMAS: dict[str, vol.Schema] = {
             vol.Required("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
         }
     ),
+    "reorder": vol.Schema(
+        {
+            vol.Optional(ATTR_CATEGORY): cv.string,
+            vol.Required("order"): vol.All(cv.ensure_list, [cv.string]),
+        }
+    ),
     "delete_category": vol.Schema({vol.Required(ATTR_CATEGORY): cv.string}),
     "delete_schedule": vol.Schema(
         {vol.Required(ATTR_SCHEDULE): cv.string, vol.Optional(ATTR_CATEGORY): cv.string}
@@ -345,6 +351,36 @@ async def _edit_category(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceR
     return None
 
 
+async def _reorder(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
+    """Order shown by the card: schedules of one category, or the categories themselves."""
+    keys = list(engine.schedules)
+    if ATTR_CATEGORY in data:
+        category = data[ATTR_CATEGORY]
+        members = {s.id: s.key for s in _category_members(engine, category)}
+        unknown = [sid for sid in data["order"] if sid not in members]
+        if unknown:
+            raise ValidationError(
+                "unknown_schedule", f"Schedule {unknown[0]!r} is not in category {category!r}"
+            )
+        wanted = [members[sid] for sid in dict.fromkeys(data["order"])]
+        wanted += [k for k in keys if k in members.values() and k not in wanted]
+        slots = iter(wanted)  # the category keeps its places; its members swap among them
+        keys = [next(slots) if k in members.values() else k for k in keys]
+    else:
+        by_cat: dict[str, list[str]] = {}
+        for key, schedule in engine.schedules.items():
+            by_cat.setdefault(schedule.category, []).append(key)
+        unknown = [c for c in data["order"] if c not in by_cat]
+        if unknown:
+            raise ValidationError(
+                "unknown_category", f"Category {unknown[0]!r} does not exist", category=unknown[0]
+            )
+        cats = list(dict.fromkeys(data["order"])) + [c for c in by_cat if c not in data["order"]]
+        keys = [k for c in cats for k in by_cat[c]]
+    await engine.async_reorder(keys)
+    return None
+
+
 async def _delete_category(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
     members = _category_members(engine, data[ATTR_CATEGORY])
     await engine.async_apply({s.key: None for s in members})
@@ -537,6 +573,7 @@ HANDLERS: dict[str, tuple[Handler, SupportsResponse]] = {
     "set_groups": (_set_groups, SupportsResponse.OPTIONAL),
     "edit_category": (_edit_category, SupportsResponse.NONE),
     "delete_category": (_delete_category, SupportsResponse.NONE),
+    "reorder": (_reorder, SupportsResponse.NONE),
     "add_group": (_add_group, SupportsResponse.OPTIONAL),
     "edit_group": (_edit_group, SupportsResponse.NONE),
     "remove_group": (_remove_group, SupportsResponse.NONE),

@@ -148,6 +148,7 @@ At the same instant all ends come before all starts. `skedha_active_changed` car
 | `skedha.set_groups` | replace all groups of a schedule, with days and slots, in one go |
 | `skedha.edit_category` | set the flags of a category (`id`, `name`, `off_name`) |
 | `skedha.delete_category` | delete every schedule of a category |
+| `skedha.reorder` | set the order schedules (of one `category`) or categories are shown in; only visual |
 | `skedha.add_group` / `edit_group` / `remove_group` | manage day groups |
 | `skedha.add_slot` | add a slot, returns its `slot_id` |
 | `skedha.edit_slot` / `remove_slot` | change or remove a slot, by `slot` (id) or `group` + `slot_start` |
@@ -186,11 +187,14 @@ default_duration: 15     # optional: minutes of a new slot
 
 Three screens:
 
-1. **Categories**: tap one to open it; long-press for its flag names or to delete it.
+1. **Categories**: tap one to open it; long-press (or right-click) for its flag names or to delete it.
 2. **Schedules** of a category: priority, on/off switch (long-press), new schedules with their
-   groups of days; long-press a name to rename it, change its groups or delete it.
+   groups of days; long-press (or right-click) a name to rename it, change its groups or delete it.
+   **Reorder** (here and on the first screen) changes only the order shown; priority decides.
 3. **Slots** of a schedule: a 24-hour timeline, start and duration of each slot, the flag of the
-   category. Changes wait in a list until you save them all at once.
+   category. **+ Time Slot** adds a slot at a fixed time, **+ Event Slot** one that follows
+   sunrise or sunset with an offset (shown on the timeline where it falls today). Changes wait
+   in a list until you save them all at once.
 
 ### CSV format
 

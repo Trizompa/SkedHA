@@ -237,3 +237,34 @@ async def test_create_schedule_can_start_off(hass, setup, freezer):
     await setup()
     await call(hass, "create_schedule", name="Night", category="heating", enabled=False)
     assert hass.states.get("switch.skedha_heating_night").state == "off"
+
+
+async def test_reorder_schedules_and_categories(hass, setup, freezer):
+    freezer.move_to(t(4, 5))
+    await setup()
+    await call(hass, "create_schedule", name="Main", category="heating", priority="1")
+    await call(hass, "create_schedule", name="Garden", category="water")
+    await call(hass, "create_schedule", name="Away", category="heating", priority="1")
+
+    def order():
+        data = snapshot(engine_of(hass))
+        return [c["id"] for c in data["categories"]], [
+            f"{s['category']}.{s['id']}" for s in data["schedules"]
+        ]
+
+    assert order() == (["heating", "water"], ["heating.main", "water.garden", "heating.away"])
+    await call(hass, "reorder", category="heating", order=["away"])
+    assert order()[1] == ["heating.away", "water.garden", "heating.main"]
+    await call(hass, "reorder", order=["water"])
+    assert order() == (["water", "heating"], ["water.garden", "heating.away", "heating.main"])
+    # Only visual: the same winner whatever the order.
+    assert engine_of(hass).schedule("main", "heating").priority == 1
+
+    await hass.config_entries.async_reload(engine_of(hass).entry_id)
+    await hass.async_block_till_done()
+    assert order() == (["water", "heating"], ["water.garden", "heating.away", "heating.main"])
+
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "reorder", category="heating", order=["nope"])
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "reorder", order=["nope"])

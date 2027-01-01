@@ -105,6 +105,18 @@ edit_category:
       selector:
         object:
 
+reorder:
+  fields:
+    category:
+      example: heating
+      selector:
+        text:
+    order:
+      required: true
+      example: '["main", "away", "watchdog"]'
+      selector:
+        object:
+
 delete_category:
   fields:
     category:
