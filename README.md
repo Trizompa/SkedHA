@@ -96,7 +96,8 @@ Binary sensor attributes: `flags` (for example `{boost: true}`), `slot_start`, `
 **When to enable the event entity.** The binary sensor is enough when slots never touch. When
 one slot ends exactly where the next one starts (10:00–10:20 and 10:20–10:40), the binary sensor
 stays `on` and no state change marks the second start. The bus events (see [Events](#events))
-always mark it, and they are the best choice in Node-RED or in YAML automations. The event entity
+always mark it, and so does the state of `sensor.skedha_<category>_slot` (see below), which is
+the safest choice in Node-RED because a state survives restarts. The event entity
 gives the same exact start and end, with the flags, as a normal entity: use it when you build
 automations in the UI editor (trigger **Entity → Event received** on `event.skedha_<category>_<id>`,
 event type `slot_start` or `slot_end`). To enable it, open the category device, select the event
@@ -105,6 +106,12 @@ entity and turn on **Enabled** in its settings.
 For each category in use: `sensor.skedha_<category>_active`. Its state is the id of the
 winning schedule, or `none`. Attributes: `schedule`, `flags`, `slot_start`, `slot_end`, `group`,
 `slot_id`, `candidates` (all schedules inside a slot now, highest priority first).
+
+For each category in use: `sensor.skedha_<category>_slot` (timestamp). Its state is the start of
+the winning slot, or `unknown` when no slot is running. It changes on every new slot, also when two
+slots touch and when a higher priority takes over or ends. Unlike an event, a state is never lost
+on a restart or a reconnection: compare `schedule` + state with the last slot you handled to know
+whether a slot is new. Attributes: `schedule`, `slot_end`, `flags`, `group`, `slot_id`.
 
 ## Behaviour
 

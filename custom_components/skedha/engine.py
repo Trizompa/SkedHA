@@ -354,6 +354,7 @@ class SkedHAEngine:
         from homeassistant.helpers import device_registry as dr
         from homeassistant.helpers import entity_registry as er
 
+        from .const import sensor_category
         from .device import category_device_fields, category_identifier
 
         dev_reg = dr.async_get(self.hass)
@@ -365,8 +366,9 @@ class SkedHAEngine:
             ).id
         removed = set(removed)
         for entity in er.async_entries_for_config_entry(ent_reg, self.entry_id):
-            if entity.domain == "sensor" and entity.unique_id.startswith("category-"):
-                target = devices.get(entity.unique_id.removeprefix("category-"))
+            category = sensor_category(entity.unique_id) if entity.domain == "sensor" else None
+            if category is not None:
+                target = devices.get(category)
             else:
                 sid = entity.unique_id.rsplit("-", 1)[0]
                 schedule = self.schedules.get(sid)

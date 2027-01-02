@@ -32,6 +32,9 @@
     "sensor": {
       "active": {
         "name": "Active schedule"
+      },
+      "slot": {
+        "name": "Slot"
       }
     },
     "switch": {

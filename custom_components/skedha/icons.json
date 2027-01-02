@@ -32,6 +32,9 @@
     "sensor": {
       "active": {
         "default": "mdi:calendar-star"
+      },
+      "slot": {
+        "default": "mdi:clock-start"
       }
     }
   },

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "skedha"
-VERSION: Final = "0.0.7"  # keep equal to manifest.json (checked by a test)
+VERSION: Final = "0.0.8"  # keep equal to manifest.json (checked by a test)
 
 WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -61,3 +61,14 @@ NO_WINNER: Final = "none"
 # The Lovelace card, served by the integration.
 CARD_FILE: Final = "skedha-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"
+
+# unique_id prefixes of the per-category sensors: "<prefix><category>"
+CATEGORY_SENSOR_PREFIXES: Final = ("category-", "slot-")
+
+
+def sensor_category(unique_id: str) -> str | None:
+    """Category of a per-category sensor, from its unique_id; None for other sensors."""
+    for prefix in CATEGORY_SENSOR_PREFIXES:
+        if unique_id.startswith(prefix):
+            return unique_id.removeprefix(prefix)
+    return None

@@ -418,12 +418,14 @@ async def test_one_device_per_category(hass, setup, freezer):
         "binary_sensor.skedha_heating_main_slot",
         "event.skedha_heating_main",
         "sensor.skedha_heating_active",
+        "sensor.skedha_heating_slot",
         "switch.skedha_heating_main",
     ]
     lights = [
         "binary_sensor.skedha_garden_lights_lights_slot",
         "event.skedha_garden_lights_lights",
         "sensor.skedha_garden_lights_active",
+        "sensor.skedha_garden_lights_slot",
         "switch.skedha_garden_lights_lights",
     ]
     assert category_devices(hass, entry.entry_id) == {"Heating": heating, "Garden Lights": lights}
