@@ -123,6 +123,12 @@ whether a slot is new. Attributes: `schedule`, `slot_end`, `flags`, `group`, `sl
   one resumes until its own end (`resumed: true` in `skedha_active_changed`).
 - Schedules of the same category whose slots overlap must have different priorities (two
   schedules without priority count as the same). To clear a priority, set it to `none`.
+- **Priority logic** can be disabled per category (`skedha.edit_category` with
+  `priority_logic: false`, or the category settings in the card). Then every schedule runs on
+  its own: slots of different schedules may overlap, priorities are ignored, nobody is
+  overridden, there is no `skedha_active_changed` event and no `_active` / `_slot` category
+  sensors. Useful for lights, where several schedules can be on together. Turning it back on is
+  refused while schedules overlap with the same priority.
 
 ## Events
 
@@ -153,7 +159,7 @@ At the same instant all ends come before all starts. `skedha_active_changed` car
 | `skedha.edit_schedule` | change `name`, `priority` or the flags of its category (the id and the category never change) |
 | `skedha.delete_schedule` | delete a schedule and its entities |
 | `skedha.set_groups` | replace all groups of a schedule, with days and slots, in one go |
-| `skedha.edit_category` | set the flags of a category (`id`, `name`, `off_name`) |
+| `skedha.edit_category` | set the flags of a category (`id`, `name`, `off_name`) and its `priority_logic` |
 | `skedha.delete_category` | delete every schedule of a category |
 | `skedha.reorder` | set the order schedules (of one `category`) or categories are shown in; only visual |
 | `skedha.add_group` / `edit_group` / `remove_group` | manage day groups |
@@ -200,7 +206,7 @@ With `schedule` the card shows only the slots of that schedule, and **Back** goe
 Three screens:
 
 1. **Categories**: tap one to open it; long-press (or right-click) for its flag names or to delete it.
-2. **Schedules** of a category: priority, on/off switch (long-press), new schedules with their
+2. **Schedules** of a category: priority (hidden when the category has priority logic disabled), on/off switch (long-press), new schedules with their
    groups of days; long-press (or right-click) a name to rename it, change its groups or delete it.
    **Reorder** (here and on the first screen) changes only the order shown; priority decides.
 3. **Slots** of a schedule: a 24-hour timeline, start and duration of each slot, the flag of the

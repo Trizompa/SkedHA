@@ -100,10 +100,13 @@ edit_category:
       selector:
         text:
     flags:
-      required: true
       example: '[{"id": "comfort", "name": "Comfort", "off_name": "Standard"}]'
       selector:
         object:
+    priority_logic:
+      example: false
+      selector:
+        boolean:
 
 reorder:
   fields:

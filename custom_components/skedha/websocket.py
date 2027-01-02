@@ -41,6 +41,7 @@ def snapshot(engine: SkedHAEngine) -> dict[str, Any]:
                 "name": category_title(category),
                 "flags": flags_to_list(engine.category_flags.get(category, ())),
                 "active": winner.schedule_id if winner else None,
+                "priority_logic": category not in engine.priority_off,
             }
         )
     schedules = []

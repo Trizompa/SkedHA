@@ -142,7 +142,7 @@
     },
     "edit_category": {
       "name": "Edit category",
-      "description": "Sets the flags of a category; every schedule in it gets them. Slots lose the flags that are left out.",
+      "description": "Sets the flags of a category (every schedule in it gets them; slots lose the flags that are left out) and whether its priority logic is enabled.",
       "fields": {
         "category": {
           "name": "Category",
@@ -150,7 +150,11 @@
         },
         "flags": {
           "name": "Flags",
-          "description": "List of flags: id, name (label when on) and off_name (label when off). An empty list removes every flag."
+          "description": "List of flags: id, name (label when on) and off_name (label when off). An empty list removes every flag. Leave out to keep them."
+        },
+        "priority_logic": {
+          "name": "Priority logic",
+          "description": "Enabled: one schedule wins at a time and overlapping slots need different priorities. Disabled: every schedule runs on its own, slots may overlap, no Active schedule sensors."
         }
       }
     },

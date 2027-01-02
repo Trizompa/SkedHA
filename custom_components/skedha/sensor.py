@@ -34,7 +34,8 @@ async def async_setup_entry(
 
     @callback
     def sync() -> None:
-        current = engine.categories
+        # Only where one schedule wins: without priority logic there is no winner.
+        current = engine.priority_categories
         new = current - known
         if new:
             async_add_entities(
@@ -57,7 +58,7 @@ async def async_setup_entry(
         if entity.domain != "sensor":
             continue
         category = sensor_category(entity.unique_id)
-        if category is not None and category not in engine.categories:
+        if category is not None and category not in engine.priority_categories:
             registry.async_remove(entity.entity_id)
 
     sync()

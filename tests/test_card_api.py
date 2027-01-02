@@ -203,6 +203,7 @@ async def test_snapshot_for_the_card(hass, setup, freezer):
             "name": "Heating",
             "flags": [{"id": "comfort", "name": "comfort"}],
             "active": "main",
+            "priority_logic": True,
         }
     ]
     main = data["schedules"][0]

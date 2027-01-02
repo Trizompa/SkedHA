@@ -11,7 +11,7 @@
  *   default_duration: 15     # optional: minutes of a new slot
  */
 
-const CARD_VERSION = "0.0.10";
+const CARD_VERSION = "0.0.11";
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90, 120];
 const PRIORITIES = ["1", "2", "3", "4", "5", "none"];
@@ -434,7 +434,7 @@ class SkedHACard extends HTMLElement {
       case "catSettings": {
         const c = this._category(d.id);
         const f = c && c.flags[0];
-        this._ui = { catSettings: d.id, flagOn: !!f, offName: f ? f.off_name || "" : "", onName: f ? f.name : "" };
+        this._ui = { catSettings: d.id, flagOn: !!f, offName: f ? f.off_name || "" : "", onName: f ? f.name : "", prioOn: !c || c.priority_logic !== false };
         break;
       }
       case "catAskDelete":
@@ -448,7 +448,7 @@ class SkedHACard extends HTMLElement {
         this._saveCatSettings(d.id);
         return;
       case "newCat":
-        this._ui = { newCat: true, catName: "", schedName: "", flagOn: false, offName: "", onName: "" };
+        this._ui = { newCat: true, catName: "", schedName: "", flagOn: false, offName: "", onName: "", prioOn: true };
         this._msg = null;
         break;
       case "createCat":
@@ -459,6 +459,9 @@ class SkedHACard extends HTMLElement {
         break;
       case "flagYes":
         u.flagOn = true;
+        break;
+      case "prioLogic":
+        u.prioOn = d.v === "on";
         break;
       case "closeUi":
         this._ui = {};
@@ -689,7 +692,9 @@ class SkedHACard extends HTMLElement {
     }
     // The card edits one flag; any other flag of the category is kept.
     const rest = c ? c.flags.slice(1) : [];
-    const done = await this._call("edit_category", { category: cat, flags: [...res.flags, ...rest] }, "Settings saved.");
+    const data = { category: cat, flags: [...res.flags, ...rest] };
+    if (!c || (c.priority_logic !== false) !== this._ui.prioOn) data.priority_logic = this._ui.prioOn;
+    const done = await this._call("edit_category", data, "Settings saved.");
     if (done) {
       this._ui = {};
       this._render(true);
@@ -710,6 +715,7 @@ class SkedHACard extends HTMLElement {
     }
     const created = await this._call("create_schedule", { name, category: cat, flags: res.flags, enabled: false });
     if (!created) return;
+    if (!u.prioOn) await this._call("edit_category", { category: cat, priority_logic: false });
     await this._call(
       "set_groups",
       { schedule: slug(name), category: cat, groups: [{ name: "Every Day", days: DAYS.map((x) => x[0]), slots: [] }] },
@@ -734,7 +740,8 @@ class SkedHACard extends HTMLElement {
       return this._render(true);
     }
     const data = { name, category: this._cat, enabled: false };
-    if (u.newPrio !== "none") data.priority = u.newPrio;
+    const cat = this._category();
+    if (u.newPrio !== "none" && (!cat || cat.priority_logic !== false)) data.priority = u.newPrio;
     const created = await this._call("create_schedule", data);
     if (!created) return;
     const sid = slug(name);
@@ -1094,6 +1101,25 @@ class SkedHACard extends HTMLElement {
       }</div>`;
   }
 
+  _prioLogicForm() {
+    const on = this._ui.prioOn !== false;
+    return `<div class="field"><span class="lbl">Priority logic</span>
+      <div class="row2">
+        <button class="btn choice ${on ? "on" : ""}" data-a="prioLogic" data-v="on">Enabled</button>
+        <button class="btn choice ${on ? "" : "on"}" data-a="prioLogic" data-v="off">Disabled</button>
+      </div>
+      <span class="hint">${
+        on
+          ? "One schedule wins at a time; the highest priority decides. Overlapping slots need different priorities."
+          : "Every schedule runs on its own: slots may overlap, no priorities, no Active schedule."
+      }</span></div>`;
+  }
+
+  // Names of the schedules of a category running now (priority logic disabled: all count).
+  _runningNames(members) {
+    return members.filter((s) => s.enabled && s.active).map((s) => s.name);
+  }
+
   _renderCategories() {
     const u = this._ui;
     const cats = this._ordered(this._data.categories);
@@ -1104,8 +1130,12 @@ class SkedHACard extends HTMLElement {
         let sub = `${members.length} ${members.length === 1 ? "schedule" : "schedules"}`;
         let subCls = "";
         const winner = c.active && members.find((s) => s.id === c.active);
+        const running = c.priority_logic === false ? this._runningNames(members) : [];
         if (winner) {
           sub += ` · Active: ${winner.name}`;
+          subCls = "green";
+        } else if (running.length) {
+          sub += ` · Running: ${running.join(", ")}`;
           subCls = "green";
         } else {
           const next = members
@@ -1115,19 +1145,19 @@ class SkedHACard extends HTMLElement {
         }
         let panel = this._actions("cat", c.id, `<button class="btn" data-a="catSettings" data-id="${esc(c.id)}">Settings</button>`);
         if (u.catSettings === c.id) {
-          panel = `<div class="panel"><div class="ptitle">${esc(c.name)} settings</div>${this._flagForm()}
+          panel = `<div class="panel"><div class="ptitle">${esc(c.name)} settings</div>${this._flagForm()}${this._prioLogicForm()}
             <div class="hint">Names can change any time. The flag id${c.flags[0] ? ` (${esc(c.flags[0].id)})` : ""} stays the same, so automations keep working.</div>
             <div class="row2"><button class="btn" data-a="closeUi">Cancel</button>
             <button class="btn" data-a="catSaveSettings" data-id="${esc(c.id)}">Save</button></div></div>`;
         }
         if (ro) {
-          return `<div class="item ${i === cats.length - 1 ? "last" : ""}"><div class="line">${this._dot(!!winner)}
+          return `<div class="item ${i === cats.length - 1 ? "last" : ""}"><div class="line">${this._dot(!!winner || running.length > 0)}
             <div class="name grow"><span>${esc(c.name)}</span><span class="small ${subCls}">${esc(sub)}</span></div>
             ${this._arrows(c.id, i, cats.length)}</div></div>`;
         }
         return `<div class="item ${i === cats.length - 1 ? "last" : ""}">
           <div class="line tap" data-a="openCat" data-hold="catMenu" data-id="${esc(c.id)}">
-            ${this._dot(!!winner)}
+            ${this._dot(!!winner || running.length > 0)}
             <div class="name grow"><span>${esc(c.name)}</span><span class="small ${subCls}">${esc(sub)}</span></div>
             <span class="chev">›</span>
           </div>${panel}</div>`;
@@ -1137,7 +1167,7 @@ class SkedHACard extends HTMLElement {
       ? `<div class="box form"><div class="ptitle">New category</div>
         <label class="field">Category name<input data-f="catName" value="${esc(u.catName)}" placeholder="Irrigation"></label>
         <label class="field">First schedule<input data-f="schedName" value="${esc(u.schedName)}" placeholder="Garden"></label>
-        ${this._flagForm()}
+        ${this._flagForm()}${this._prioLogicForm()}
         <div class="hint">A category exists as long as it has at least one schedule.</div>
         <div class="row2"><button class="btn" data-a="closeUi">Cancel</button><button class="btn" data-a="createCat">Create</button></div></div>`
       : this._addRow(`<button class="btn big dashed" data-a="newCat">+ New category</button>`, cats.length);
@@ -1189,7 +1219,8 @@ class SkedHACard extends HTMLElement {
     if (!cat) return `${this._header(this._cat || "", "Category")}<div class="box pad muted">This category has no schedules.</div>`;
     const members = this._members();
     const ro = !!u.reorder;
-    const winner = cat.active && members.find((s) => s.id === cat.active);
+    const prio = cat.priority_logic !== false;
+    const winner = prio && cat.active && members.find((s) => s.id === cat.active);
     const rows = members
       .map((s, i) => {
         const running = !!s.active && s.enabled && !s.overridden;
@@ -1225,7 +1256,7 @@ class SkedHACard extends HTMLElement {
         }
         return `<div class="item ${i === members.length - 1 ? "last" : ""}">
           <div class="line">${this._dot(running)}${nameCell}
-            ${this._prioButton(s.id, s.priority)}
+            ${prio ? this._prioButton(s.id, s.priority) : ""}
             <button class="sw ${s.enabled ? "on" : ""}" data-a="toggleHint" data-hold="toggle" data-id="${esc(s.id)}" aria-label="On/off (long-press)" aria-pressed="${s.enabled}"><span></span></button>
           </div>${panel}</div>`;
       })
@@ -1233,16 +1264,25 @@ class SkedHACard extends HTMLElement {
     const form = u.newSched
       ? `<div class="box form"><div class="ptitle">New schedule in ${esc(cat.name)}</div>
         <div class="row1 bottom"><label class="field grow">Name<input data-f="newName" value="${esc(u.newName)}" placeholder="Night Boost"></label>
-        <label class="field center">Priority${this._prioButton("__form", u.newPrio, true)}</label></div>
+        ${prio ? `<label class="field center">Priority${this._prioButton("__form", u.newPrio, true)}</label>` : ""}</div>
         ${this._groupEditor()}
         <div class="hint">It starts off, with no slots. Tap it afterwards to add slots.</div>
         <div class="row2"><button class="btn" data-a="closeUi">Cancel</button><button class="btn" data-a="createSched">Create</button></div></div>`
       : this._addRow(`<button class="btn big dashed" data-a="newSched">+ New schedule</button>`, members.length);
-    const active = winner ? `<span class="small green">Active: ${esc(winner.name)}</span>` : "";
+    const running = prio ? [] : this._runningNames(members);
+    const active = winner
+      ? `<span class="small green">Active: ${esc(winner.name)}</span>`
+      : running.length
+        ? `<span class="small green">Running: ${esc(running.join(", "))}</span>`
+        : "";
     return `${this._header(cat.name, "Category", active)}
-      <div class="box list"><div class="cols"><span class="dotsp"></span><span class="grow">Schedule</span>${ro ? `<span class="rc">Order</span>` : `<span class="pc">Priority</span><span class="oc">On</span>`}</div>
+      <div class="box list"><div class="cols"><span class="dotsp"></span><span class="grow">Schedule</span>${ro ? `<span class="rc">Order</span>` : `${prio ? `<span class="pc">Priority</span>` : ""}<span class="oc">On</span>`}</div>
       ${rows}</div>${form}
-      <div class="hint out">Tap a schedule to edit its slots. Long-press or right-click its name to rename it, change its groups or delete it, and the switch to turn it on or off. Reorder changes only the order shown: priority still decides which schedule wins.</div>`;
+      <div class="hint out">Tap a schedule to edit its slots. Long-press or right-click its name to rename it, change its groups or delete it, and the switch to turn it on or off. ${
+        prio
+          ? "Reorder changes only the order shown: priority still decides which schedule wins."
+          : "Priority logic is disabled for this category: every schedule runs on its own, slots may overlap."
+      }</div>`;
   }
 
   _renderSlots() {

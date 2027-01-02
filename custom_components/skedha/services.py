@@ -126,7 +126,8 @@ SCHEMAS: dict[str, vol.Schema] = {
     "edit_category": vol.Schema(
         {
             vol.Required(ATTR_CATEGORY): cv.string,
-            vol.Required("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
+            vol.Optional("flags"): vol.All(cv.ensure_list, [FLAG_SCHEMA]),
+            vol.Optional("priority_logic"): cv.boolean,
         }
     ),
     "reorder": vol.Schema(
@@ -346,8 +347,17 @@ def _category_members(engine: SkedHAEngine, category: str) -> list[Schedule]:
 async def _edit_category(engine: SkedHAEngine, data: dict[str, Any]) -> ServiceResponse:
     category = data[ATTR_CATEGORY]
     _category_members(engine, category)
-    flags = _flags(data["flags"], engine.category_flags.get(category, ()))
-    await engine.async_apply({}, flags={category: flags})
+    flags = None
+    if "flags" in data:
+        flags = {category: _flags(data["flags"], engine.category_flags.get(category, ()))}
+    priority_off = None
+    if "priority_logic" in data:
+        priority_off = set(engine.priority_off)
+        if data["priority_logic"]:
+            priority_off.discard(category)
+        else:
+            priority_off.add(category)
+    await engine.async_apply({}, flags=flags, priority_off=priority_off)
     return None
 
 

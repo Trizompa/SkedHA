@@ -123,6 +123,9 @@ class SkedHAEngine:
         self.winners: dict[str, Winner] = {}
         # Flags belong to the category; every schedule in it carries a copy of them.
         self.category_flags: dict[str, tuple[FlagDef, ...]] = {}
+        # Categories with priority logic disabled: every schedule runs on its own, slots may
+        # overlap, no winner.
+        self.priority_off: set[str] = set()
         self.lock = asyncio.Lock()
         self._ctx: TimelineContext | None = None
         self._unsub_timer: CALLBACK_TYPE | None = None
@@ -150,12 +153,15 @@ class SkedHAEngine:
             )
         stored = {}
         for category, raw in (data.get("categories") or {}).items():
+            if raw.get("priority_logic") is False:
+                self.priority_off.add(category)
             try:
                 stored[category] = flags_from_list(raw.get("flags"))
             except ValidationError as err:
                 _LOGGER.error("Ignoring stored flags of category %s: %s", category, err.message)
         # Before 0.0.4 flags lived on each schedule: their union becomes the category's.
         self.schedules, self.category_flags = self._share_flags(self.schedules, stored, {})
+        self.priority_off &= self.categories
 
     def _restore_runtime(self, schedule: Schedule, raw: Mapping[str, Any]) -> Runtime:
         runtime = Runtime(
@@ -204,6 +210,11 @@ class SkedHAEngine:
     @property
     def categories(self) -> set[str]:
         return {s.category for s in self.schedules.values()}
+
+    @property
+    def priority_categories(self) -> set[str]:
+        """Categories where one schedule wins (priority logic enabled)."""
+        return self.categories - self.priority_off
 
     @staticmethod
     def _share_flags(
@@ -260,6 +271,7 @@ class SkedHAEngine:
         self,
         changed: Mapping[str, Schedule | None],
         flags: Mapping[str, tuple[FlagDef, ...]] | None = None,
+        priority_off: set[str] | None = None,
     ) -> tuple[dict[str, Schedule], dict[str, tuple[FlagDef, ...]]]:
         """Check a set of changes against everything else.
 
@@ -290,11 +302,16 @@ class SkedHAEngine:
         for schedule in changed.values():
             if schedule is not None:
                 validate_overlaps(schedule, today, self.ctx)
+        off = self.priority_off if priority_off is None else priority_off
+        # A category that turns priority logic on: all its schedules must agree.
+        turned_on = self.priority_off - off
+        involving = [sid for sid, s in changed.items() if s is not None]
+        involving += [k for k, s in result.items() if s.category in turned_on]
         validate_priorities(
-            list(result.values()),
+            [s for s in result.values() if s.category not in off],
             today,
             self.ctx,
-            involving=[sid for sid, s in changed.items() if s is not None],
+            involving=involving,
         )
         return result, category_flags
 
@@ -304,12 +321,14 @@ class SkedHAEngine:
         *,
         renamed: Iterable[str] = (),
         flags: Mapping[str, tuple[FlagDef, ...]] | None = None,
+        priority_off: set[str] | None = None,
     ) -> None:
         """Validate, commit, save and re-evaluate. Raises ValidationError, changing nothing.
 
-        `flags` sets the flags of whole categories (see _share_flags).
+        `flags` sets the flags of whole categories (see _share_flags); `priority_off` the
+        categories with priority logic disabled.
         """
-        result, category_flags = self.validate(changed, flags)
+        result, category_flags = self.validate(changed, flags, priority_off)
         changed = {
             **changed,
             **{k: s for k, s in result.items() if k not in changed and s != self.schedules[k]},
@@ -322,8 +341,12 @@ class SkedHAEngine:
             sid for sid in result if sid in old and result[sid].enabled and not old[sid].enabled
         }
 
+        old_priority = self.priority_categories
         self.schedules = result
         self.category_flags = category_flags
+        self.priority_off = (
+            self.priority_off if priority_off is None else set(priority_off)
+        ) & self.categories
         for sid in added:
             self.runtime[sid] = Runtime()
         await self._async_save()
@@ -342,7 +365,7 @@ class SkedHAEngine:
         self._evaluate(enabled_now=enabled_now, edited=edited, removed=removed)
         for sid in removed:
             self.runtime.pop(sid, None)
-        if self.categories != old_categories:
+        if self.categories != old_categories or self.priority_categories != old_priority:
             async_dispatcher_send(self.hass, SIGNAL_CATEGORIES_CHANGED)
 
     @callback
@@ -420,7 +443,8 @@ class SkedHAEngine:
         return {
             "schedules": [schedule_to_dict(s) for s in self.schedules.values()],
             "categories": {
-                c: {"flags": flags_to_list(f)} for c, f in sorted(self.category_flags.items())
+                c: {"flags": flags_to_list(f), "priority_logic": c not in self.priority_off}
+                for c, f in sorted(self.category_flags.items())
             },
             "runtime": runtime,
         }
@@ -533,6 +557,12 @@ class SkedHAEngine:
             del self.winners[category]
 
         for category, members in by_category.items():
+            if category in self.priority_off:
+                # Every schedule runs on its own: nobody wins, nobody is overridden.
+                for schedule in members:
+                    self.runtime[schedule.key].overridden = False
+                self.winners.pop(category, None)
+                continue
             running = [s for s in members if s.enabled and self.runtime[s.key].active is not None]
             running.sort(
                 key=lambda s: (
