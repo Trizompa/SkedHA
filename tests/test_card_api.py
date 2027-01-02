@@ -268,3 +268,11 @@ async def test_reorder_schedules_and_categories(hass, setup, freezer):
         await call(hass, "reorder", category="heating", order=["nope"])
     with pytest.raises(ServiceValidationError):
         await call(hass, "reorder", order=["nope"])
+
+
+def test_card_css_has_no_bare_now_rule():
+    """`.slot.now` marks the running slot row: a bare `.now` rule would restyle that row."""
+    import re
+
+    src = (Path(__file__).parents[1] / "custom_components" / DOMAIN / CARD_FILE).read_text()
+    assert not re.search(r"(^|[\s,}])\.now\b", src)

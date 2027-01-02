@@ -8,7 +8,7 @@
  *   default_duration: 15     # optional: minutes of a new slot
  */
 
-const CARD_VERSION = "0.0.8";
+const CARD_VERSION = "0.0.9";
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90, 120];
 const PRIORITIES = ["1", "2", "3", "4", "5", "none"];
@@ -1335,7 +1335,7 @@ class SkedHACard extends HTMLElement {
           g
             ? `<div class="lbl">Days</div><div class="days">${days}</div>
         <div class="lbl split"><span>24h timeline</span><span>Daily run ${Math.floor(run / 60)}h ${pad(run % 60)}m</span></div>
-        <div class="tl" data-a="timeline">${bars}<div class="now" style="left:${nowPct}%"></div></div>
+        <div class="tl" data-a="timeline">${bars}<div class="tlnow" style="left:${nowPct}%"></div></div>
         <div class="ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
         <div class="legend">${legend}</div>
         <div class="slots">${rows || `<div class="empty">No slots yet. Tap the timeline or add one below.</div>`}</div>`
@@ -1456,7 +1456,7 @@ input[type=time] { width:104px; padding:0 6px; font-variant-numeric: tabular-num
 .bar.ev { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.45) 0 3px, transparent 3px 6px); }
 .bar.next { outline:2px solid var(--sk-green); outline-offset:1px; }
 .bar.new { outline:2px solid var(--primary-text-color); outline-offset:1px; top:2px; bottom:2px; }
-.now { position:absolute; top:-4px; bottom:-4px; width:2px; background: var(--error-color, #f44336); pointer-events:none; }
+.tlnow { position:absolute; top:-4px; bottom:-4px; width:2px; background: var(--error-color, #f44336); pointer-events:none; }
 .ticks { display:flex; justify-content:space-between; font-size:11px; color: var(--secondary-text-color); margin-top:-6px; }
 .legend { display:flex; gap:14px; font-size:12px; color: var(--secondary-text-color); }
 .legend span { display:flex; align-items:center; gap:5px; }
