@@ -4,11 +4,14 @@
  *
  *   type: custom:skedha-card
  *   category: heating        # optional: open this category directly
+ *   schedule: main           # optional: open only this schedule's slots; Back goes straight
+ *                            #   to back_path. The category is found from the schedule id
+ *                            #   when left out (set it if the same id is in two categories).
  *   back_path: /lovelace/0   # optional: where Back goes from the first screen
  *   default_duration: 15     # optional: minutes of a new slot
  */
 
-const CARD_VERSION = "0.0.9";
+const CARD_VERSION = "0.0.10";
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90, 120];
 const PRIORITIES = ["1", "2", "3", "4", "5", "none"];
@@ -103,9 +106,12 @@ function slotOut(s) {
 class SkedHACard extends HTMLElement {
   setConfig(config) {
     this._config = { default_duration: 15, ...(config || {}) };
-    this._level = this._config.category ? "schedules" : "categories";
+    // With `schedule` the card shows only that schedule's slots.
+    this._fixed = !!this._config.schedule;
+    this._level = this._fixed ? "slots" : this._config.category ? "schedules" : "categories";
     this._cat = this._config.category || null;
-    this._sched = null;
+    this._sched = this._fixed ? String(this._config.schedule) : null;
+    this._draft = null;
     this._ui = {};
     this._msg = null;
     this._uid = 0;
@@ -185,10 +191,14 @@ class SkedHACard extends HTMLElement {
   _onData(data) {
     this._data = data;
     this._error = null;
+    if (this._fixed && !this._config.category) this._cat = this._resolveCategory();
     if (this._level === "slots") {
       const s = this._schedule();
       if (!s) {
-        this._goSchedules();
+        if (this._fixed) this._draft = null;
+        else this._goSchedules();
+      } else if (this._fixed && !this._draft) {
+        this._openSchedule(this._sched);
       } else if (this._saving && JSON.stringify(s.groups) !== this._origKey) {
         // Our own save: HA can send the new schedule before it answers the call.
         this._saving = false;
@@ -204,6 +214,12 @@ class SkedHACard extends HTMLElement {
       this._level = "categories";
     }
     this._render();
+  }
+
+  // Category of the configured schedule when the config leaves it out: only if unique.
+  _resolveCategory() {
+    const cats = [...new Set(this._data.schedules.filter((s) => s.id === this._sched).map((s) => s.category))];
+    return cats.length === 1 ? cats[0] : null;
   }
 
   _category(id = this._cat) {
@@ -281,6 +297,14 @@ class SkedHACard extends HTMLElement {
         this._msg = { type: "warn", text: "You have unsaved changes. Tap Back again to leave without saving." };
         return;
       }
+      if (this._fixed) {
+        // Leave the card ready for the next visit: saved data, no open menus.
+        this._ui = {};
+        this._msg = null;
+        if (this._schedule()) this._loadDraft();
+        if (this._config.back_path) this._navigate(this._config.back_path);
+        return;
+      }
       this._goSchedules();
       this._msg = null;
       return;
@@ -295,7 +319,7 @@ class SkedHACard extends HTMLElement {
   }
 
   _hasBack() {
-    if (this._level === "slots") return true;
+    if (this._level === "slots") return this._fixed ? !!this._config.back_path : true;
     if (this._level === "schedules" && !this._config.category) return true;
     return !!this._config.back_path;
   }
@@ -1223,7 +1247,16 @@ class SkedHACard extends HTMLElement {
 
   _renderSlots() {
     const s = this._schedule();
-    if (!s || !this._draft) return `${this._header("", "Schedule")}<div class="box pad muted">This schedule no longer exists.</div>`;
+    if (!s || !this._draft) {
+      let text = "This schedule no longer exists.";
+      if (this._fixed) {
+        const n = this._data.schedules.filter((x) => x.id === this._sched).length;
+        text = !this._config.category && n > 1
+          ? `Schedule "${this._sched}" is in more than one category: set category in the card.`
+          : `Schedule "${this._sched}" not found${this._config.category ? ` in category "${this._config.category}"` : ""}.`;
+      }
+      return `${this._header(this._fixed ? this._sched : "", "Schedule")}<div class="box pad muted">${esc(text)}</div>`;
+    }
     const u = this._ui;
     const f = this._flag();
     const gi = this._gi;

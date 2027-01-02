@@ -188,9 +188,14 @@ to add. Add it to a dashboard:
 ```yaml
 type: custom:skedha-card
 category: heating        # optional: open this category directly
+schedule: main           # optional: open only this schedule's slots
 back_path: /lovelace/0   # optional: where Back goes from the first screen
 default_duration: 15     # optional: minutes of a new slot
 ```
+
+With `schedule` the card shows only the slots of that schedule, and **Back** goes straight to
+`back_path` (after a warning if there are unsaved changes); without `back_path` there is no Back.
+`category` can be left out when the schedule id is used in one category only.
 
 Three screens:
 
